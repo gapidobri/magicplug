@@ -179,6 +179,33 @@ bool takeLevelToken(Client *c)
     return true;
 }
 
+// ---- recording ----
+QList<double> stackIds(int pb, bool *hasStack = nullptr)
+{
+    QList<double> ids;
+    const native::CueInfo first = native::cueInfo(pb - 1, 0); // cueInfo is 0-based
+    if (hasStack) *hasStack = first.ok;
+    for (int i = 0; i < first.count && i < 2000; ++i) ids << native::cueInfo(pb - 1, i).id;
+    return ids;
+}
+
+bool sameCue(double a, double b) { return qAbs(a - b) < 0.0005; }
+bool hasCue(const QList<double> &ids, double id)
+{
+    for (double d : ids)
+        if (sameCue(d, id)) return true;
+    return false;
+}
+
+// Id of the playback's current cue, or -1 if it isn't active / has no stack.
+double currentCueId(int pb)
+{
+    native::PlaybackFrame f;
+    if (!native::readPlaybackFrame(&f) || !f.active[pb - 1]) return -1;
+    const native::CueInfo ci = native::cueInfo(pb - 1, f.cue[pb - 1]);
+    return (ci.ok && ci.index >= 0) ? ci.id : -1;
+}
+
 QString pbError(native::PbResult r)
 {
     switch (r) {
@@ -187,6 +214,7 @@ QString pbError(native::PbResult r)
     case native::PbResult::NotActive: return QStringLiteral("playback is not active");
     case native::PbResult::BadCue: return QStringLiteral("no such cue in this stack");
     case native::PbResult::Locked: return QStringLiteral("console is locked");
+    case native::PbResult::Refused: return QStringLiteral("MagicQ did not record");
     default: return native::status();
     }
 }
@@ -245,7 +273,7 @@ void handle(Client *c, const QByteArray &line)
                                                    QStringLiteral("selection.add"), QStringLiteral("selection.remove"),
                                                    QStringLiteral("selection.clear"), QStringLiteral("selection.group"),
                                                    QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"), QStringLiteral("programmer.get"), QStringLiteral("playback.get"), QStringLiteral("playback.go"), QStringLiteral("playback.release"),
-                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("plugins.list"),
+                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("cue.record"), QStringLiteral("cue.update"), QStringLiteral("plugins.list"),
                                                    QStringLiteral("plugins.start"), QStringLiteral("plugins.stop"), QStringLiteral("plugins.restart"), QStringLiteral("plugins.reload"),
                                                    QStringLiteral("subscribe"), QStringLiteral("unsubscribe"),
                                                    QStringLiteral("menu.add"), QStringLiteral("menu.remove"),
@@ -339,6 +367,56 @@ void handle(Client *c, const QByteArray &line)
         return reply(c, id, QJsonObject{});
     }
 
+    if (method == QLatin1String("cue.record") || method == QLatin1String("cue.update")) {
+        const bool update = method == QLatin1String("cue.update");
+        const int pb = p.value(QStringLiteral("playback")).toInt(0);
+        if (pb < 1 || pb > native::kControllablePlaybacks)
+            return fail(c, id, NotPermitted, QStringLiteral("only playbacks 1..%1 can be recorded to").arg(native::kControllablePlaybacks));
+        native::RecordMode mode = native::RecordMode::New;
+        const QString ms = update ? QStringLiteral("merge") : p.value(QStringLiteral("mode")).toString(QStringLiteral("new"));
+        if (ms == QLatin1String("new")) mode = native::RecordMode::New;
+        else if (ms == QLatin1String("replace")) mode = native::RecordMode::Replace;
+        else if (ms == QLatin1String("merge")) mode = native::RecordMode::Merge;
+        else if (ms == QLatin1String("remove")) mode = native::RecordMode::Remove;
+        else return fail(c, id, InvalidParams, QStringLiteral("mode: new, replace, merge or remove"));
+        double cue = 0;
+        if (!update && p.contains(QStringLiteral("cue"))) {
+            const QJsonValue cv = p.value(QStringLiteral("cue"));
+            if (!cv.isDouble() || cv.toDouble() <= 0 || cv.toDouble() >= 10000)
+                return fail(c, id, InvalidParams, QStringLiteral("cue: a cue id such as 3 or 2.5"));
+            cue = cv.toDouble();
+        }
+        if (!takeToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many requests"));
+        bool hasStack = false;
+        const QList<double> before = stackIds(pb, &hasStack);
+        if (mode != native::RecordMode::New) {
+            if (cue == 0) {
+                cue = currentCueId(pb);
+                if (cue < 0)
+                    return fail(c, id, InvalidParams, update ? pbError(native::PbResult::NotActive)
+                                                            : QStringLiteral("give a cue id, or activate the playback to use its current cue"));
+            }
+            if (!hasCue(before, cue)) return fail(c, id, InvalidParams, pbError(native::PbResult::BadCue));
+            if (update && native::programmer().isEmpty())
+                return fail(c, id, InvalidParams, QStringLiteral("programmer is empty, nothing to update"));
+        } else if (cue > 0 && hasCue(before, cue)) {
+            return fail(c, id, InvalidParams, QStringLiteral("cue %1 already exists (use mode replace or merge)").arg(cue));
+        }
+        log(QStringLiteral("plugin %1: %2 playback %3 mode %4 cue %5").arg(who(c), method).arg(pb).arg(ms).arg(cue));
+        const native::RecordResult r = native::recordCue(pb, mode, cue);
+        if (r.result == native::PbResult::Locked) return fail(c, id, NotPermitted, pbError(r.result));
+        if (r.result == native::PbResult::Refused)
+            return fail(c, id, InvalidParams, r.message.isEmpty() ? pbError(r.result) : r.message);
+        if (r.result != native::PbResult::Ok) return fail(c, id, Unavailable, native::status());
+        const QList<double> after = stackIds(pb);
+        QJsonArray added;
+        for (double d : after)
+            if (!hasCue(before, d)) added << d;
+        QJsonObject res{{QStringLiteral("cues"), after.size()}, {QStringLiteral("added"), added}};
+        if (cue > 0) res.insert(QStringLiteral("cue"), cue);
+        if (!r.message.isEmpty()) res.insert(QStringLiteral("message"), r.message);
+        return reply(c, id, res);
+    }
     if (method == QLatin1String("fader.move")) {
         const int fader = p.value(QStringLiteral("fader")).toInt(0);
         const QJsonValue lv = p.value(QStringLiteral("level"));

@@ -25,6 +25,8 @@ event     {"event": "<name>", "data": {…}}
 | `playback.go` | `playback` (1..10) | Go; activates the playback if it is off |
 | `playback.release` | `playback` (1..10) | release |
 | `playback.level` | `playback` (1..10), `level` (0..100 %) | sets the playback level directly; the on-screen fader does **not** move (for plugin-driven effects). Own rate limit: 100/s, burst 120 (shared with `fader.move`) |
+| `cue.record` | `playback` (1..10), `cue?` (id, e.g. 2.5), `mode?` (`new` default, `replace`, `merge`, `remove`) | `{cues, added: [ids], cue?, message?}`. Records the programmer into the playback, same as Remote Protocol 200..203H. `new` without `cue` = next free cue; other modes without `cue` use the playback's current cue (must be active). Errors: cue exists (`new`), missing cue, MagicQ refusal (its status text) |
+| `cue.update` | `playback` (1..10) | merges the programmer into the playback's current cue (= picking the cue in MagicQ's Update window). Playback must be active, programmer non-empty |
 | `fader.move` | `fader` (1..10), `level` (0..100 %) | `{position}`: moves the on-screen fader exactly like a drag (or a MIDI controller): MagicQ's pick-up applies, so the playback only follows once the fader passes its current level. Error 13 if the console is locked |
 | `playback.jump` | `playback` (1..10), `cue` (id as shown) or `index` (0-based) | go to that cue |
 | `programmer.get` | none | `{heads: [{head, values: [{attr, name, value (0..255), fine?}, …]}, …]}`: the programmer contents, grouped by head, in programmer order. 16-bit attributes appear once, with `fine` holding the fine byte |

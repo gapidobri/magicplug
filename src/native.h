@@ -83,7 +83,7 @@ CueInfo cueInfo(int pb, int cueIndex);
 // Only playbacks 1..10 can be controlled: those are always available in MagicQ PC; higher
 // numbers depend on MagicQ's licence/hardware checks, which we don't call or copy.
 constexpr int kControllablePlaybacks = 10;
-enum class PbResult { Ok, Unavailable, NotAllowed, NoStack, NotActive, BadCue, Locked };
+enum class PbResult { Ok, Unavailable, NotAllowed, NoStack, NotActive, BadCue, Locked, Refused };
 PbResult playbackGo(int pb);                    // Go; activates an inactive playback
 PbResult playbackRelease(int pb);
 PbResult playbackLevel(int pb, double percent); // fader level 0..100
@@ -95,6 +95,15 @@ int cueIndexById(int pb, double cueId);         // -1 if not found
 // playbackLevel() is the other way: it sets the level and leaves the fader where it is.
 PbResult faderMove(int fader, double percent);
 int faderPosition(int fader); // 0..100 %, -1 if unavailable
+
+// ---- recording (GUI thread; playbacks 1..10). Same function as Remote Protocol 200..203H. ----
+enum class RecordMode { New, Replace, Merge, Remove };
+struct RecordResult {
+    PbResult result = PbResult::Unavailable; // Refused = MagicQ declined (see message)
+    QString message;                          // MagicQ's status text, if any
+};
+// cueId 0 = next free cue (New) / let MagicQ pick.
+RecordResult recordCue(int playback, RecordMode mode, double cueId);
 
 // Question shown by MagicQ's ConfirmDialog, empty if none is open.
 QString confirmDialogText();

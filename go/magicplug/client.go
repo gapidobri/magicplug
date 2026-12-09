@@ -224,6 +224,43 @@ func (c *Client) PlaybackJump(pb int, cue float64) error {
 	return c.Call("playback.jump", map[string]any{"playback": pb, "cue": cue}, nil)
 }
 
+// RecordMode says how RecordCue treats an existing cue.
+type RecordMode string
+
+const (
+	RecordNew     RecordMode = "new"     // next free cue, or the given id (error if it exists)
+	RecordReplace RecordMode = "replace" // replace the cue with the programmer
+	RecordMerge   RecordMode = "merge"   // merge the programmer into the cue
+	RecordRemove  RecordMode = "remove"  // remove the programmer's heads/attributes from the cue
+)
+
+// RecordResult is what changed in the playback's cue stack.
+type RecordResult struct {
+	Cues    int       `json:"cues"`    // cues in the stack afterwards
+	Added   []float64 `json:"added"`   // ids of new cues
+	Cue     float64   `json:"cue"`     // target cue id (0 if MagicQ picked the next free one)
+	Message string    `json:"message"` // MagicQ's status text, if any
+}
+
+// RecordCue records the programmer into playback pb (1..10), like the Remote Protocol's
+// 200..203H. cue 0 = next free cue (RecordNew) or the playback's current cue (other modes).
+func (c *Client) RecordCue(pb int, cue float64, mode RecordMode) (RecordResult, error) {
+	params := map[string]any{"playback": pb, "mode": string(mode)}
+	if cue > 0 {
+		params["cue"] = cue
+	}
+	var r RecordResult
+	err := c.Call("cue.record", params, &r)
+	return r, err
+}
+
+// UpdateCue merges the programmer into the current cue of playback pb (which must be active).
+func (c *Client) UpdateCue(pb int) (RecordResult, error) {
+	var r RecordResult
+	err := c.Call("cue.update", map[string]any{"playback": pb}, &r)
+	return r, err
+}
+
 // Screenshot saves MagicQ's main window as a PNG and returns the file path.
 func (c *Client) Screenshot() (string, error) {
 	var r struct{ Path string }

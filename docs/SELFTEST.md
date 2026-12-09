@@ -23,3 +23,8 @@ Exit code 0 = all passed. Screenshots taken during the run are in
 
 After a core change: `tools/install.sh`, relaunch MagicQ via `~/Applications/MagicQ (magicplug).app`, then run it.
 After a plugin change: `tools/install-go-plugins.sh && build/mqctl reload`, then run it.
+
+## Recording
+The `record` section writes to the test show: it records into **PB3 cue 100** (created on the first run;
+later runs check that creating it again is refused, then replace / update / merge / remove it). PB3's stack
+therefore grows by at most that one cue. **PB10 must stay empty** (used for the "no cue stack" check).

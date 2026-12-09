@@ -127,10 +127,17 @@ Binding g_panelFaderInput{"panel_fader_input", 0x100657b18,
     "fc6fbaa9fa6701a9f85f02a9f65703a9f44f04a9fd7b05a9fd430191f30301aa"
     "f40300aa68890090089d2991290019320901003909781f53291c073329011932"};
 
+// int pb_record(uint pb0, uint mode, uint 0, uint notPlain, float cueId): what Remote Protocol 200..203H call.
+// mode 0 + notPlain 0 = record (next free / given id), 0+1 = replace, 1+1 = merge, 2+1 = remove.
+// Saves/restores the command line and record-mode globals itself; status text left in 0x101951670.
+Binding g_pbRecord{"pb_record", 0x1006e69e0,
+    "e923b96dfc6f01a9fa6702a9f85f03a9f65704a9f44f05a9fd7b06a9fd830191097e8252f08100b010fe43f900023fd6ff0740d1ffc30fd11f24037169000054"};
+
 Binding *const kBindings[] = {&g_remoteExecLocal, &g_clearProgrammer, &g_resetProgCache, &g_selectHead,
                               &g_deselectHead, &g_deselectAll, &g_selectGroup, &g_markWindowsDirty,
                               &g_timingInit, &g_setAttr, &g_pbActivate, &g_pbGo, &g_pbRelease,
-                              &g_pbSetLevel, &g_pbFaderFeedback, &g_pbGoToCue, &g_panelSetFader, &g_panelFaderInput};
+                              &g_pbSetLevel, &g_pbFaderFeedback, &g_pbGoToCue, &g_panelSetFader, &g_panelFaderInput,
+                              &g_pbRecord};
 
 // percent (0..100) -> intensity value, MagicQ's own table (used by 5H)
 constexpr uint64_t kPercentTable = 0x101e28989;
@@ -605,6 +612,31 @@ QList<ProgValue> programmer(bool *ok)
     return merged;
 }
 
+RecordResult recordCue(int pb1, RecordMode mode, double cueId)
+{
+    RecordResult out;
+    if (pb1 < 1 || pb1 > kControllablePlaybacks) { out.result = PbResult::NotAllowed; return out; }
+    if (!ready({&g_pbRecord}, "recordCue") || !onGuiThread("recordCue")) { out.result = PbResult::Unavailable; return out; }
+    uint8_t locked = 0;
+    if (rd(kConsoleLocked + uint64_t(g_slide), &locked) && locked) { out.result = PbResult::Locked; return out; }
+    uint32_t m = 0, notPlain = 1;
+    switch (mode) {
+    case RecordMode::New: m = 0; notPlain = 0; break;
+    case RecordMode::Replace: m = 0; break;
+    case RecordMode::Merge: m = 1; break;
+    case RecordMode::Remove: m = 2; break;
+    }
+    const uint64_t msgAddr = 0x101951670 + uint64_t(g_slide);
+    const QString msgBefore = cstr(msgAddr, 256);
+    const int ok = fn<int (*)(uint32_t, uint32_t, uint32_t, uint32_t, float)>(g_pbRecord)(
+        uint32_t(pb1 - 1), m, 0, notPlain, float(cueId));
+    const QString msg = cstr(msgAddr, 256);
+    // On success MagicQ always rewrites it; on early refusal it may be left from the last record.
+    if (ok || msg != msgBefore) out.message = msg.trimmed();
+    out.result = ok ? PbResult::Ok : PbResult::Refused;
+    return out;
+}
+
 // ConfirmDialog (MagicQ's yes/no prompt): active flag 0x102452814, question text 0x10245274c (char[200]).
 // Its command handler takes 'Y'/'y'/'1' as Yes and 'N'/'n'/'0' as No (FUN_1006c522c).
 QString confirmDialogText()
@@ -630,6 +662,7 @@ QByteArray debugRead(uint64_t base, bool deref, qint64 offset, int len, QString 
     return buf;
 }
 #else
+RecordResult recordCue(int, RecordMode, double) { return {}; }
 QString confirmDialogText() { return {}; }
 QList<ProgValue> programmer(bool *ok) { if (ok) *ok = false; return {}; }
 PbResult playbackGo(int) { return PbResult::Unavailable; }

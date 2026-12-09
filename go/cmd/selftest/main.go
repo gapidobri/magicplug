@@ -164,7 +164,7 @@ func restore() {
 	pace()
 	_ = c.ClearProgrammer()
 	pace()
-	for _, pb := range []int{1, 2} {
+	for _, pb := range []int{1, 2, 3} {
 		if playback(pb).Active {
 			_ = c.PlaybackRelease(pb)
 			pace()
@@ -339,10 +339,68 @@ func main() {
 		check("level 150 refused", errCode(err) == -32602, "got %v", err)
 		err = c.PlaybackJump(1, 9)
 		check("missing cue refused", errCode(err) == -32602, "got %v", err)
-		err = c.PlaybackGo(3)
-		check("PB3 without stack refused", errCode(err) == -32602, "got %v", err)
+		err = c.PlaybackGo(10) // PB3 gets a stack from the record section; PB10 stays empty
+		check("PB10 without stack refused", errCode(err) == -32602, "got %v", err)
 		err = c.Command("90,1H")
 		check("restricted command refused", errCode(err) == magicplug.ErrNotPermitted, "got %v", err)
+	}
+
+	// Records into PB3 cue 100 (creates it on the first run; later runs check it's refused).
+	if section("record") {
+		if playback(3).Active {
+			_ = c.PlaybackRelease(3)
+		}
+		_ = c.ClearSelection()
+		_ = c.ClearProgrammer()
+		pace()
+		_, _ = c.SelectHeads(3, 3)
+		noErr("intensity 40 on head 3", c.SetIntensity(40))
+		pace()
+		before := playback(3).Cues
+		r, err := c.RecordCue(3, 100, magicplug.RecordNew)
+		created := err == nil
+		if created {
+			check("record new cue 100", len(r.Added) == 1 && r.Added[0] == 100 && r.Cues == before+1, "%+v", r)
+		} else {
+			check("record new on existing cue 100 refused", errCode(err) == -32602 && strings.Contains(err.Error(), "exists"), "%v", err)
+		}
+		r, err = c.RecordCue(3, 100, magicplug.RecordReplace)
+		check("replace cue 100", err == nil && len(r.Added) == 0 && r.Cue == 100 && strings.Contains(r.Message, "100"), "%v %+v", err, r)
+		_, err = c.UpdateCue(3)
+		check("update on inactive PB3 refused", errCode(err) == -32602, "%v", err)
+		noErr("PB3 go", c.PlaybackGo(3))
+		pace()
+		noErr("PB3 jump 100", c.PlaybackJump(3, 100))
+		settle()
+		check("PB3 on cue 100", playback(3).Cue == 100, "%+v", playback(3))
+		_ = c.ClearProgrammer()
+		pace()
+		_, err = c.UpdateCue(3)
+		check("update with empty programmer refused", errCode(err) == -32602, "%v", err)
+		_, _ = c.SelectHeads(3, 3)
+		noErr("intensity 70 on head 3", c.SetIntensity(70))
+		pace()
+		r, err = c.UpdateCue(3)
+		check("update merges into current cue 100", err == nil && r.Cue == 100 && strings.Contains(r.Message, "Merged"), "%v %+v", err, r)
+		r, err = c.RecordCue(3, 100, magicplug.RecordMerge)
+		check("merge into cue 100", err == nil && strings.Contains(r.Message, "Merged"), "%v %+v", err, r)
+		r, err = c.RecordCue(3, 100, magicplug.RecordRemove)
+		check("remove from cue 100", err == nil && strings.Contains(r.Message, "Removed"), "%v %+v", err, r)
+		_, err = c.RecordCue(3, 9999, magicplug.RecordMerge)
+		check("merge into missing cue refused", errCode(err) == -32602, "%v", err)
+		_, err = c.RecordCue(3, 100, "frob")
+		check("bad mode refused", errCode(err) == -32602, "%v", err)
+		_, err = c.RecordCue(11, 0, magicplug.RecordNew)
+		check("PB11 refused", errCode(err) == 13, "%v", err)
+		want := before
+		if created {
+			want++
+		}
+		check("PB3 stack size only changed by creating cue 100", playback(3).Cues == want, "%+v want %d", playback(3), want)
+		_ = c.PlaybackRelease(3)
+		_ = c.ClearProgrammer()
+		_ = c.ClearSelection()
+		settle()
 	}
 
 	if section("fader") {

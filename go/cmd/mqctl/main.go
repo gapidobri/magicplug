@@ -11,6 +11,8 @@
 //	mqctl level 1 50       playback 1 level to 50% (fader stays)
 //	mqctl fader 1 50       move on-screen fader 1 to 50% (pick-up applies)
 //	mqctl jump 1 3         playback 1 to cue 3
+//	mqctl rec 1 [cue] [mode]  record the programmer into playback 1 (mode new|replace|merge|remove)
+//	mqctl upd 1            merge the programmer into playback 1's current cue
 //	mqctl shot             screenshot of MagicQ, prints the PNG path
 //	mqctl plugins          list plugins
 //	mqctl plugin restart pulse   start|stop|restart a plugin
@@ -154,6 +156,20 @@ func main() {
 		err = c.Quit()
 	case "reload":
 		err = c.ReloadPlugins()
+	case "rec", "upd":
+		var r magicplug.RecordResult
+		if a[0] == "upd" {
+			r, err = c.UpdateCue(int(num(a, 1, 0)))
+		} else {
+			mode := magicplug.RecordNew
+			if len(a) > 3 {
+				mode = magicplug.RecordMode(a[3])
+			}
+			r, err = c.RecordCue(int(num(a, 1, 0)), num(a, 2, 0), mode)
+		}
+		if err == nil {
+			fmt.Printf("%d cue(s), added %v, cue %g, %q\n", r.Cues, r.Added, r.Cue, r.Message)
+		}
 	case "jump":
 		err = c.PlaybackJump(int(num(a, 1, 0)), num(a, 2, -1))
 	case "cues":
