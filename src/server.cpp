@@ -26,6 +26,7 @@ namespace magicplug::server {
 namespace {
 void pollSelection();
 void pollPlaybacks();
+void pollChanges();
 QJsonObject cueJson(int pb, int index);
 
 constexpr int kApiVersion = 1;
@@ -39,6 +40,20 @@ enum ErrCode {
     HelloRequired = 1, ApiMismatch = 2,
     Unavailable = 10, DisabledByMagicQ = 11, RateLimited = 12, NotPermitted = 13,
 };
+
+// Events plugins can subscribe to (menu.triggered is always delivered to the item's owner).
+const char *const kEventNames[] = {"cue.go", "playback.released", "playback.level", "stack.changed", "cues.changed",
+                                   "programmer.changed", "selection.changed", "window.front", "menu.triggered"};
+
+// MagicQ playback level 0..256 -> whole percent, as playback.get reports it.
+int levelPercent(int raw) { return qRound(qBound(0, raw, 256) * 100.0 / 256.0); }
+
+QJsonArray eventNames()
+{
+    QJsonArray a;
+    for (const char *e : kEventNames) a << QLatin1String(e);
+    return a;
+}
 
 struct Client {
     QPointer<QLocalSocket> sock;
@@ -298,7 +313,7 @@ void handle(Client *c, const QByteArray &line)
                                                    QStringLiteral("subscribe"), QStringLiteral("unsubscribe"),
                                                    QStringLiteral("menu.add"), QStringLiteral("menu.remove"),
                                                    QStringLiteral("log"), QStringLiteral("ping")}},
-            {QStringLiteral("events"), QJsonArray{QStringLiteral("window.front"), QStringLiteral("menu.triggered")}},
+            {QStringLiteral("events"), eventNames()},
         });
     }
     if (c->plugin.isEmpty()) return fail(c, id, HelloRequired, QStringLiteral("send hello first"));
@@ -617,7 +632,7 @@ void handle(Client *c, const QByteArray &line)
             QJsonObject o = cueJson(pb, f.cue[pb]);
             if (!only && !f.active[pb] && o.value(QStringLiteral("cues")).toInt() == 0) continue;
             o.insert(QStringLiteral("active"), f.active[pb] != 0);
-            o.insert(QStringLiteral("level"), qRound(qBound(0, int(f.level[pb]), 256) * 100.0 / 256.0));
+            o.insert(QStringLiteral("level"), levelPercent(f.level[pb]));
             if (!f.active[pb]) { o.remove(QStringLiteral("index")); o.remove(QStringLiteral("cue")); o.remove(QStringLiteral("text")); }
             list << o;
         }
@@ -688,6 +703,12 @@ void handle(Client *c, const QByteArray &line)
 
     if (method == QLatin1String("subscribe") || method == QLatin1String("unsubscribe")) {
         const bool add = method == QLatin1String("subscribe");
+        const QJsonArray known = eventNames();
+        QStringList unknown;
+        for (const QJsonValue &e : p.value(QStringLiteral("events")).toArray())
+            if (!known.contains(e)) unknown << e.toString();
+        if (add && !unknown.isEmpty())
+            return fail(c, id, InvalidParams, QStringLiteral("unknown events: %1 (see hello.events)").arg(unknown.join(QStringLiteral(", "))));
         for (const QJsonValue &e : p.value(QStringLiteral("events")).toArray())
             add ? (void)c->subs.insert(e.toString()) : (void)c->subs.remove(e.toString());
         QJsonArray now;
@@ -789,6 +810,7 @@ void start()
     auto poll = new QTimer(g_server);
     QObject::connect(poll, &QTimer::timeout, g_server, pollSelection);
     poll->start(250);
+    QObject::connect(poll, &QTimer::timeout, g_server, pollChanges);
     auto pbPoll = new QTimer(g_server);
     pbPoll->setTimerType(Qt::PreciseTimer);
     QObject::connect(pbPoll, &QTimer::timeout, g_server, pollPlaybacks);
@@ -821,7 +843,7 @@ void pollPlaybacks()
 {
     static native::PlaybackFrame prev;
     static bool havePrev = false;
-    if (!anySubscribed({"cue.go", "playback.released"})) { havePrev = false; return; }
+    if (!anySubscribed({"cue.go", "playback.released", "playback.level"})) { havePrev = false; return; }
     native::PlaybackFrame f;
     if (!native::readPlaybackFrame(&f)) return;
     if (havePrev) {
@@ -830,6 +852,9 @@ void pollPlaybacks()
             const bool went = is && ((f.go[pb] && !prev.go[pb]) || f.cue[pb] != prev.cue[pb] || !was);
             if (went) emitEvent(QStringLiteral("cue.go"), cueJson(pb, f.cue[pb]));
             if (was && !is) emitEvent(QStringLiteral("playback.released"), QJsonObject{{QStringLiteral("playback"), pb + 1}});
+            const int pct = levelPercent(f.level[pb]);
+            if (pct != levelPercent(prev.level[pb]))
+                emitEvent(QStringLiteral("playback.level"), QJsonObject{{QStringLiteral("playback"), pb + 1}, {QStringLiteral("level"), pct}});
         }
     }
     prev = f;
@@ -857,6 +882,86 @@ void pollSelection()
     QJsonArray a;
     for (int h : sel) a << h;
     emitEvent(ev, QJsonObject{{QStringLiteral("heads"), a}});
+}
+}
+
+namespace {
+// Every 250 ms: cue stacks, the cue store and the programmer, each only while someone listens.
+// Cue/stack changes come from the revision counters MagicQ bumps for network sync.
+void pollChanges()
+{
+    static native::StackRev stacks[native::kPlaybacks];
+    static bool haveStacks = false;
+    if (anySubscribed({"stack.changed"})) {
+        native::StackRev now[native::kPlaybacks];
+        if (native::stackRevisions(now)) {
+            for (int pb = 0; haveStacks && pb < native::kPlaybacks; ++pb)
+                if (!(now[pb] == stacks[pb]))
+                    emitEvent(QStringLiteral("stack.changed"),
+                              QJsonObject{{QStringLiteral("playback"), pb + 1}, {QStringLiteral("cues"), now[pb].count}});
+            std::copy(now, now + native::kPlaybacks, stacks);
+            haveStacks = true;
+        }
+    } else {
+        haveStacks = false;
+    }
+
+    static QHash<int, uint32_t> cues;
+    static bool haveCues = false;
+    if (anySubscribed({"cues.changed"})) {
+        QHash<int, uint32_t> now;
+        if (native::cueRevisions(&now)) {
+            if (haveCues) {
+                QJsonArray created, changed, deleted;
+                for (auto it = now.cbegin(); it != now.cend(); ++it) {
+                    const auto old = cues.constFind(it.key());
+                    if (old == cues.cend()) created << it.key();
+                    else if (old.value() != it.value()) changed << it.key();
+                }
+                for (auto it = cues.cbegin(); it != cues.cend(); ++it)
+                    if (!now.contains(it.key())) deleted << it.key();
+                if (!created.isEmpty() || !changed.isEmpty() || !deleted.isEmpty()) {
+                    auto sorted = [](QJsonArray a) {
+                        QList<int> v;
+                        for (const QJsonValue &x : a) v << x.toInt();
+                        std::sort(v.begin(), v.end());
+                        QJsonArray r;
+                        for (int q : v) r << q;
+                        return r;
+                    };
+                    emitEvent(QStringLiteral("cues.changed"), QJsonObject{{QStringLiteral("created"), sorted(created)},
+                                                                          {QStringLiteral("changed"), sorted(changed)},
+                                                                          {QStringLiteral("deleted"), sorted(deleted)}});
+                }
+            }
+            cues = now;
+            haveCues = true;
+        }
+    } else {
+        haveCues = false;
+    }
+
+    static size_t prog = 0;
+    static bool haveProg = false;
+    if (anySubscribed({"programmer.changed"})) {
+        bool ok = false;
+        const QList<native::ProgValue> vals = native::programmer(&ok);
+        if (ok) {
+            size_t h = qHash(vals.size());
+            QSet<int> heads;
+            for (const native::ProgValue &v : vals) {
+                h = qHashMulti(h, v.head, v.channel, v.attr, v.value, v.fine);
+                heads.insert(v.head);
+            }
+            if (haveProg && h != prog)
+                emitEvent(QStringLiteral("programmer.changed"),
+                          QJsonObject{{QStringLiteral("heads"), int(heads.size())}, {QStringLiteral("values"), int(vals.size())}});
+            prog = h;
+            haveProg = true;
+        }
+    } else {
+        haveProg = false;
+    }
 }
 }
 

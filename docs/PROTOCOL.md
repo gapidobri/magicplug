@@ -51,10 +51,25 @@ event     {"event": "<name>", "data": {…}}
 Rate limit for every method that changes MagicQ (`command`, `programmer.*`, `selection.*`): 20/s sustained, burst 40 (error 12).
 
 ## Events
-| event | data | delivery |
+`hello` lists every event in `events`; `subscribe` refuses unknown names. Each check runs only while at least one
+plugin is subscribed. The first check after subscribing records a baseline, so read the current state with the
+matching `*.get` method.
+
+| event | data | when (checked every) |
 |---|---|---|
-| `window.front` | `{name}` e.g. `"Patch"`, `"Prog"`, `"Output"` | subscribers |
-| `menu.triggered` | `{id}` | always, to the plugin that added the item |
+| `cue.go` | `{playback, index, cue, text, cues}` | a playback went to a cue (10 ms, see below) |
+| `playback.released` | `{playback}` | a playback was released (10 ms) |
+| `playback.level` | `{playback, level}` | level changed by a whole percent, from any source: fader, MIDI, plugin (10 ms) |
+| `stack.changed` | `{playback, cues}` | a playback's cue stack changed: cue recorded, added, removed or edited, stack created/removed (250 ms) |
+| `cues.changed` | `{created: [Q], changed: [Q], deleted: [Q]}` | cue store cues created, edited or deleted, batched per check; loading a show reports everything at once (250 ms) |
+| `programmer.changed` | `{heads, values}` | programmer contents changed; call `programmer.get` for them (250 ms) |
+| `selection.changed` | `{heads: [...]}` | selection changed (250 ms) |
+| `window.front` | `{name}` e.g. `"Patch"`, `"Prog"`, `"Output"` | a MagicQ window came to the front |
+| `menu.triggered` | `{id}` | always delivered, to the plugin that added the item |
+
+`stack.changed` and `cues.changed` read the change counters MagicQ itself bumps for network sync (`stack_changed`,
+`cue_changed`), so they catch changes from the UI, the Remote Protocol, networked consoles and plugins alike.
+All events together cost MagicQ about 1 % of one CPU core.
 
 ## Error codes
 `-32700` invalid JSON · `-32600` invalid request · `-32601` unknown method · `-32602` invalid params ·

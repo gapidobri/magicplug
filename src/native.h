@@ -1,6 +1,7 @@
 #pragma once
 #include <QByteArray>
 #include <cstdint>
+#include <QHash>
 #include <QList>
 #include <QString>
 
@@ -78,6 +79,17 @@ struct CueInfo {
     QString text;     // the cue's Text column
 };
 CueInfo cueInfo(int pb, int cueIndex);
+
+// Change counters MagicQ itself bumps for network sync: cue+0x74 (cue_changed) and
+// stack+0x48 (stack_changed). Cheap to poll.
+bool cueRevisions(QHash<int, uint32_t> *rev); // Q -> revision, every cue in the cue store
+struct StackRev {
+    uint64_t stack = 0; // 0 = no cue stack
+    uint32_t rev = 0;
+    int count = 0;
+    bool operator==(const StackRev &o) const { return stack == o.stack && rev == o.rev && count == o.count; }
+};
+bool stackRevisions(StackRev out[kPlaybacks]);
 
 // ---- playback control (GUI thread). Playbacks are 1-based here. ----
 // Only playbacks 1..10 can be controlled: those are always available in MagicQ PC; higher

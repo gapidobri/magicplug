@@ -901,6 +901,36 @@ PbResult attachCue(int pb1, int q, double cueId)
     return ok ? PbResult::Ok : PbResult::Refused;
 }
 
+bool cueRevisions(QHash<int, uint32_t> *rev)
+{
+    rev->clear();
+    if (!init() || !g_selectHead.fn) return false;
+    static uint64_t slots[kMaxQ + 1];
+    if (!safeRead(kCueStore + uint64_t(g_slide), slots, sizeof slots)) return false;
+    for (int q = 1; q <= kMaxQ; ++q) {
+        uint32_t r = 0;
+        if (slots[q] && rd(slots[q] + 0x74, &r)) rev->insert(q, r);
+    }
+    return true;
+}
+
+bool stackRevisions(StackRev out[kPlaybacks])
+{
+    if (!init() || !g_selectHead.fn) return false;
+    uint64_t stacks[kPlaybacks];
+    if (!safeRead(kPbStacks + uint64_t(g_slide), stacks, sizeof stacks)) return false;
+    for (int pb = 0; pb < kPlaybacks; ++pb) {
+        out[pb] = StackRev{};
+        if (!stacks[pb]) continue;
+        uint16_t count = 0;
+        out[pb].stack = stacks[pb];
+        rd(stacks[pb] + 0x48, &out[pb].rev);
+        rd(stacks[pb] + 0x18, &count);
+        out[pb].count = count;
+    }
+    return true;
+}
+
 int slotQ(uint64_t slot) { return slot ? int((slot - kCueStore - uint64_t(g_slide)) / 8) : 0; }
 
 int cueQ(int pb1, double cueId)
@@ -1002,6 +1032,8 @@ int cueIndexById(int, double) { return -1; }
 PbResult faderMove(int, double) { return PbResult::Unavailable; }
 int faderPosition(int) { return -1; }
 bool readPlaybackFrame(PlaybackFrame *f) { f->ok = false; return false; }
+bool cueRevisions(QHash<int, uint32_t> *rev) { rev->clear(); return false; }
+bool stackRevisions(StackRev *) { return false; }
 CueInfo cueInfo(int, int) { return {}; }
 QByteArray debugRead(uint64_t, bool, qint64, int, QString *err) { *err = QStringLiteral("unsupported"); return {}; }
 QList<HeadInfo> heads() { return {}; }

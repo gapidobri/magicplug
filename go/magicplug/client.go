@@ -410,6 +410,59 @@ func (c *Client) OnPlaybackReleased(fn func(playback int)) error {
 	})
 }
 
+// OnPlaybackLevel calls fn when a playback's level changes by a whole percent (fader, playback.level, MIDI, …).
+func (c *Client) OnPlaybackLevel(fn func(playback int, level float64)) error {
+	return c.On("playback.level", func(raw json.RawMessage) {
+		var e struct {
+			Playback int
+			Level    float64
+		}
+		if json.Unmarshal(raw, &e) == nil {
+			fn(e.Playback, e.Level)
+		}
+	})
+}
+
+// OnStackChanged calls fn when a playback's cue stack changes: cues recorded, added, removed or
+// edited, or the stack created or removed. cues is the new number of cues.
+func (c *Client) OnStackChanged(fn func(playback, cues int)) error {
+	return c.On("stack.changed", func(raw json.RawMessage) {
+		var e struct{ Playback, Cues int }
+		if json.Unmarshal(raw, &e) == nil {
+			fn(e.Playback, e.Cues)
+		}
+	})
+}
+
+// CuesChanged lists cue store cues (Q numbers) created, changed or deleted since the last event.
+// Loading a show reports every cue at once.
+type CuesChanged struct {
+	Created []int `json:"created"`
+	Changed []int `json:"changed"`
+	Deleted []int `json:"deleted"`
+}
+
+// OnCuesChanged calls fn when cues in the cue store are created, edited or deleted (checked every 250 ms).
+func (c *Client) OnCuesChanged(fn func(CuesChanged)) error {
+	return c.On("cues.changed", func(raw json.RawMessage) {
+		var e CuesChanged
+		if json.Unmarshal(raw, &e) == nil {
+			fn(e)
+		}
+	})
+}
+
+// OnProgrammerChanged calls fn when the programmer's contents change (checked every 250 ms),
+// with the number of heads and values now in it. Call Programmer for the contents.
+func (c *Client) OnProgrammerChanged(fn func(heads, values int)) error {
+	return c.On("programmer.changed", func(raw json.RawMessage) {
+		var e struct{ Heads, Values int }
+		if json.Unmarshal(raw, &e) == nil {
+			fn(e.Heads, e.Values)
+		}
+	})
+}
+
 // ProgValue is one attribute value in the programmer.
 type ProgValue struct {
 	Attr  int    `json:"attr"`  // attribute number

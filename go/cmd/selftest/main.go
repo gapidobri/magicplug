@@ -81,12 +81,30 @@ type events struct {
 	cues     []magicplug.CueGo
 	released []int
 	sels     [][]int
+	levels   [][2]float64 // playback, level
+	stacks   [][2]int     // playback, cues
+	store    []magicplug.CuesChanged
+	progs    [][2]int // heads, values
 }
 
 func (e *events) reset() {
 	e.mu.Lock()
-	e.cues, e.released, e.sels = nil, nil, nil
+	e.cues, e.released, e.sels, e.levels, e.stacks, e.store, e.progs = nil, nil, nil, nil, nil, nil, nil
 	e.mu.Unlock()
+}
+
+// waitFor polls cond (under the lock) for up to timeout.
+func (e *events) waitFor(timeout time.Duration, cond func() bool) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		e.mu.Lock()
+		ok := cond()
+		e.mu.Unlock()
+		if ok || time.Now().After(deadline) {
+			return ok
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func (e *events) waitCue(timeout time.Duration, n int) []magicplug.CueGo {
@@ -217,6 +235,14 @@ func main() {
 	must(c.OnCueGo(func(e magicplug.CueGo) { ev.mu.Lock(); ev.cues = append(ev.cues, e); ev.mu.Unlock() }))
 	must(c.OnPlaybackReleased(func(pb int) { ev.mu.Lock(); ev.released = append(ev.released, pb); ev.mu.Unlock() }))
 	must(c.OnSelectionChanged(func(h []int) { ev.mu.Lock(); ev.sels = append(ev.sels, h); ev.mu.Unlock() }))
+	must(c.OnPlaybackLevel(func(pb int, l float64) {
+		ev.mu.Lock()
+		ev.levels = append(ev.levels, [2]float64{float64(pb), l})
+		ev.mu.Unlock()
+	}))
+	must(c.OnStackChanged(func(pb, n int) { ev.mu.Lock(); ev.stacks = append(ev.stacks, [2]int{pb, n}); ev.mu.Unlock() }))
+	must(c.OnCuesChanged(func(cc magicplug.CuesChanged) { ev.mu.Lock(); ev.store = append(ev.store, cc); ev.mu.Unlock() }))
+	must(c.OnProgrammerChanged(func(h, v int) { ev.mu.Lock(); ev.progs = append(ev.progs, [2]int{h, v}); ev.mu.Unlock() }))
 
 	defer func() {
 		restore()
@@ -527,6 +553,66 @@ func main() {
 		check("long name refused", errCode(err) == -32602, "%v", err)
 		check("programmer untouched", fmt.Sprint(progDump()) == progBefore, "before %s after %v", progBefore, progDump())
 		_ = c.ClearProgrammer()
+		_ = c.ClearSelection()
+		settle()
+	}
+
+	// Events from MagicQ's own change counters: builds and removes a cue (PB3 cue 300), so the show is unchanged.
+	if section("events") {
+		_ = c.ClearSelection()
+		_ = c.ClearProgrammer()
+		settle()
+		ev.reset()
+		_, _ = c.SelectHeads(1, 2)
+		_ = c.SetIntensity(40)
+		check("programmer.changed", ev.waitFor(time.Second, func() bool {
+			return len(ev.progs) > 0 && ev.progs[len(ev.progs)-1] == [2]int{2, 2}
+		}), "%v", ev.progs)
+		inStore := func(list func(magicplug.CuesChanged) []int, q int) func() bool {
+			return func() bool {
+				for _, cc := range ev.store {
+					for _, x := range list(cc) {
+						if x == q {
+							return true
+						}
+					}
+				}
+				return false
+			}
+		}
+		q, err := c.CreateCue("selftest ev")
+		check("cue.create", err == nil && q > 0, "%v", err)
+		check("cues.changed: created", ev.waitFor(time.Second, inStore(func(cc magicplug.CuesChanged) []int { return cc.Created }, q)), "%+v", ev.store)
+		_, _ = c.SetCueValuesQ(q, []magicplug.CueValue{{Head: 3, Attr: "intensity", Value: 99}})
+		check("cues.changed: changed", ev.waitFor(time.Second, inStore(func(cc magicplug.CuesChanged) []int { return cc.Changed }, q)), "%+v", ev.store)
+		before := playback(3).Cues
+		_, err = c.AddToStack(3, q, 300)
+		check("stack.add PB3 cue 300", err == nil, "%v", err)
+		check("stack.changed: added", ev.waitFor(time.Second, func() bool {
+			return len(ev.stacks) > 0 && ev.stacks[len(ev.stacks)-1] == [2]int{3, before + 1}
+		}), "%v", ev.stacks)
+		_, err = c.RemoveFromStack(3, 300)
+		check("stack.remove", err == nil, "%v", err)
+		check("stack.changed: removed", ev.waitFor(time.Second, func() bool {
+			return len(ev.stacks) > 0 && ev.stacks[len(ev.stacks)-1] == [2]int{3, before}
+		}), "%v", ev.stacks)
+		noErr("cue.delete", c.DeleteCue(q))
+		check("cues.changed: deleted", ev.waitFor(time.Second, inStore(func(cc magicplug.CuesChanged) []int { return cc.Deleted }, q)), "%+v", ev.store)
+		noErr("PB1 level 30", c.PlaybackLevel(1, 30))
+		check("playback.level 30", ev.waitFor(time.Second, func() bool {
+			return len(ev.levels) > 0 && ev.levels[len(ev.levels)-1] == [2]float64{1, 30}
+		}), "%v", ev.levels)
+		_ = c.PlaybackLevel(1, 0)
+		check("playback.level 0", ev.waitFor(time.Second, func() bool {
+			return len(ev.levels) > 0 && ev.levels[len(ev.levels)-1] == [2]float64{1, 0}
+		}), "%v", ev.levels)
+		_ = c.ClearProgrammer()
+		check("programmer.changed: cleared", ev.waitFor(time.Second, func() bool {
+			return len(ev.progs) > 0 && ev.progs[len(ev.progs)-1] == [2]int{0, 0}
+		}), "%v", ev.progs)
+		err = c.Call("subscribe", map[string]any{"events": []string{"no.such.event"}}, nil)
+		check("unknown event refused", errCode(err) == -32602, "%v", err)
+		_ = c.PlaybackRelease(1)
 		_ = c.ClearSelection()
 		settle()
 	}
