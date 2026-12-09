@@ -1,0 +1,8 @@
+{
+  "name": "apcmini",
+  "version": "0.1.0",
+  "description": "Akai APC mini mk2: faders 1-9, pads jump to cues on playbacks 1-8, track buttons Go/Release",
+  "exec": "apcmini",
+  "args": [],
+  "enabled": true
+}

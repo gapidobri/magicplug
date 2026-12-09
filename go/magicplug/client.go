@@ -224,6 +224,11 @@ func (c *Client) PlaybackJump(pb int, cue float64) error {
 	return c.Call("playback.jump", map[string]any{"playback": pb, "cue": cue}, nil)
 }
 
+// PlaybackJumpIndex goes to the cue at 0-based position index in playback pb's stack (1..10).
+func (c *Client) PlaybackJumpIndex(pb, index int) error {
+	return c.Call("playback.jump", map[string]any{"playback": pb, "index": index}, nil)
+}
+
 // RecordMode says how RecordCue treats an existing cue.
 type RecordMode string
 
