@@ -206,6 +206,25 @@ double currentCueId(int pb)
     return (ci.ok && ci.index >= 0) ? ci.id : -1;
 }
 
+// {head, values: [{attr, name, value, fine?}]} grouped by head, keeping order (programmer.get, cue.get).
+QJsonArray headsJson(const QList<native::ProgValue> &vals)
+{
+    // Group by head, keeping programmer order.
+    QList<int> order;
+    QHash<int, QJsonArray> byHead;
+    for (const native::ProgValue &v : vals) {
+        if (!byHead.contains(v.head)) order << v.head;
+        QJsonObject o{{QStringLiteral("attr"), v.attr}, {QStringLiteral("value"), v.value}};
+        if (v.fine >= 0) o.insert(QStringLiteral("fine"), v.fine);
+        if (v.isFine) o.insert(QStringLiteral("isFine"), true);
+        if (const char *n = attributeName(v.attr)) o.insert(QStringLiteral("name"), QString::fromLatin1(n));
+        byHead[v.head] << o;
+    }
+    QJsonArray heads;
+    for (int h : order) heads << QJsonObject{{QStringLiteral("head"), h}, {QStringLiteral("values"), byHead.value(h)}};
+    return heads;
+}
+
 QString pbError(native::PbResult r)
 {
     switch (r) {
@@ -273,7 +292,7 @@ void handle(Client *c, const QByteArray &line)
                                                    QStringLiteral("selection.add"), QStringLiteral("selection.remove"),
                                                    QStringLiteral("selection.clear"), QStringLiteral("selection.group"),
                                                    QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"), QStringLiteral("programmer.get"), QStringLiteral("playback.get"), QStringLiteral("playback.go"), QStringLiteral("playback.release"),
-                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("cue.record"), QStringLiteral("cue.update"), QStringLiteral("plugins.list"),
+                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("cue.record"), QStringLiteral("cue.update"), QStringLiteral("cue.set"), QStringLiteral("cue.get"), QStringLiteral("plugins.list"),
                                                    QStringLiteral("plugins.start"), QStringLiteral("plugins.stop"), QStringLiteral("plugins.restart"), QStringLiteral("plugins.reload"),
                                                    QStringLiteral("subscribe"), QStringLiteral("unsubscribe"),
                                                    QStringLiteral("menu.add"), QStringLiteral("menu.remove"),
@@ -417,6 +436,52 @@ void handle(Client *c, const QByteArray &line)
         if (!r.message.isEmpty()) res.insert(QStringLiteral("message"), r.message);
         return reply(c, id, res);
     }
+    if (method == QLatin1String("cue.get")) {
+        const int pb = p.value(QStringLiteral("playback")).toInt(0);
+        const QJsonValue cv = p.value(QStringLiteral("cue"));
+        if (pb < 1 || pb > native::kPlaybacks || !cv.isDouble())
+            return fail(c, id, InvalidParams, QStringLiteral("playback (1..%1) and cue id required").arg(native::kPlaybacks));
+        native::PbResult r;
+        const QList<native::ProgValue> vals = native::cueValues(pb, cv.toDouble(), &r);
+        if (r == native::PbResult::Ok) return reply(c, id, QJsonObject{{QStringLiteral("heads"), headsJson(vals)}});
+        if (r == native::PbResult::BadCue || r == native::PbResult::NoStack) return fail(c, id, InvalidParams, pbError(r));
+        return fail(c, id, Unavailable, native::status());
+    }
+    if (method == QLatin1String("cue.set")) {
+        const int pb = p.value(QStringLiteral("playback")).toInt(0);
+        if (pb < 1 || pb > native::kControllablePlaybacks)
+            return fail(c, id, NotPermitted, QStringLiteral("only cues on playbacks 1..%1 can be edited").arg(native::kControllablePlaybacks));
+        const QJsonValue cv = p.value(QStringLiteral("cue"));
+        if (!cv.isDouble() || cv.toDouble() <= 0) return fail(c, id, InvalidParams, QStringLiteral("cue: the cue id, e.g. 1 or 2.5"));
+        const QJsonArray arr = p.value(QStringLiteral("values")).toArray();
+        if (arr.isEmpty() || arr.size() > 4096) return fail(c, id, InvalidParams, QStringLiteral("values: 1..4096 of {head, attr, value, fine?}"));
+        QList<native::CueValue> vals;
+        for (const QJsonValue &e : arr) {
+            const QJsonObject o = e.toObject();
+            native::CueValue v;
+            v.head = o.value(QStringLiteral("head")).toInt(0);
+            v.attr = attributeNumber(o.value(QStringLiteral("attr")));
+            const QJsonValue val = o.value(QStringLiteral("value"));
+            const QJsonValue fine = o.value(QStringLiteral("fine"));
+            if (v.head < 1 || v.attr < 0 || !val.isDouble() || val.toInt(-1) < 0 || val.toInt(-1) > 255
+                || (!fine.isUndefined() && (fine.toInt(-1) < 0 || fine.toInt(-1) > 255)))
+                return fail(c, id, InvalidParams, QStringLiteral("each value needs head (number), attr (name or number), value 0..255, optional fine 0..255"));
+            v.value = val.toInt();
+            v.fine = fine.isUndefined() ? -1 : fine.toInt();
+            vals << v;
+        }
+        if (!takeToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many requests"));
+        const native::CueEditResult r = native::setCueValues(pb, cv.toDouble(), vals);
+        if (r.result == native::PbResult::Ok) {
+            log(QStringLiteral("plugin %1: cue.set PB%2 cue %3: %4 channel value(s)").arg(who(c)).arg(pb).arg(cv.toDouble()).arg(r.written));
+            return reply(c, id, QJsonObject{{QStringLiteral("written"), r.written}});
+        }
+        if (r.result == native::PbResult::Locked) return fail(c, id, NotPermitted, pbError(r.result));
+        if (r.result == native::PbResult::NotAllowed) return fail(c, id, NotPermitted, r.error.isEmpty() ? pbError(r.result) : r.error);
+        if (r.result == native::PbResult::BadCue || r.result == native::PbResult::NoStack)
+            return fail(c, id, InvalidParams, r.error.isEmpty() ? pbError(r.result) : r.error);
+        return fail(c, id, Unavailable, r.error.isEmpty() ? native::status() : r.error);
+    }
     if (method == QLatin1String("fader.move")) {
         const int fader = p.value(QStringLiteral("fader")).toInt(0);
         const QJsonValue lv = p.value(QStringLiteral("level"));
@@ -483,20 +548,7 @@ void handle(Client *c, const QByteArray &line)
         bool ok = false;
         const QList<native::ProgValue> vals = native::programmer(&ok);
         if (!ok) return fail(c, id, Unavailable, native::status());
-        // Group by head, keeping programmer order.
-        QList<int> order;
-        QHash<int, QJsonArray> byHead;
-        for (const native::ProgValue &v : vals) {
-            if (!byHead.contains(v.head)) order << v.head;
-            QJsonObject o{{QStringLiteral("attr"), v.attr}, {QStringLiteral("value"), v.value}};
-            if (v.fine >= 0) o.insert(QStringLiteral("fine"), v.fine);
-            if (v.isFine) o.insert(QStringLiteral("isFine"), true);
-            if (const char *n = attributeName(v.attr)) o.insert(QStringLiteral("name"), QString::fromLatin1(n));
-            byHead[v.head] << o;
-        }
-        QJsonArray heads;
-        for (int h : order) heads << QJsonObject{{QStringLiteral("head"), h}, {QStringLiteral("values"), byHead.value(h)}};
-        return reply(c, id, QJsonObject{{QStringLiteral("heads"), heads}});
+        return reply(c, id, QJsonObject{{QStringLiteral("heads"), headsJson(vals)}});
     }
     if (method == QLatin1String("selection.get")) {
         bool ok = false;

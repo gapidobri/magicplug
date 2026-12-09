@@ -133,11 +133,24 @@ Binding g_panelFaderInput{"panel_fader_input", 0x100657b18,
 Binding g_pbRecord{"pb_record", 0x1006e69e0,
     "e923b96dfc6f01a9fa6702a9f85f03a9f65704a9f44f05a9fd7b06a9fd830191097e8252f08100b010fe43f900023fd6ff0740d1ffc30fd11f24037169000054"};
 
+// Cue editing, as the Cue window does it (FUN_10063def8, head value edit):
+//   user_may_edit(channel) -> cue_set_channel(channel, value, 0, nullptr, &cueStore[Q])
+//   -> cue+0x8c |= 1 -> cues_refresh() -> cue_changed(cue)
+// int cue_set_channel(uint chanRec, u8 value, u16 extra, void *times, Cue **slot): insert/update, reallocates the cue.
+Binding g_cueSetChannel{"cue_set_channel", 0x100237c84,
+    "ffc301d1fc6f01a9fa6702a9f85f03a9f65704a9f44f05a9fd7b06a9fd830191f30304aaf50303aaf60302aaf80301aa"};
+// void cues_refresh(): reloads running playback steps whose cues are flagged modified, network sync.
+Binding g_cuesRefresh{"cues_refresh", 0x1006e6020, "48e7009008e13691080140f9298b00d02aa144f91f010aeba100005428008052"};
+// int cue_changed(Cue *): revision counter, backup/undo bookkeeping.
+Binding g_cueChanged{"cue_changed", 0x100241888, "800600b4f657bda9f44f01a9fd7b02a9fd830091f30300aad4d700f0948a1891"};
+// int user_may_edit(uint chanRec): per-user head permissions (tail-calls FUN_1002aba50 with the current user).
+Binding g_userMayEdit{"user_may_edit", 0x1002abc00, "88d400b008d12d910101407991ffff17f657bda9f44f01a9fd7b02a9fd830091"};
+
 Binding *const kBindings[] = {&g_remoteExecLocal, &g_clearProgrammer, &g_resetProgCache, &g_selectHead,
                               &g_deselectHead, &g_deselectAll, &g_selectGroup, &g_markWindowsDirty,
                               &g_timingInit, &g_setAttr, &g_pbActivate, &g_pbGo, &g_pbRelease,
                               &g_pbSetLevel, &g_pbFaderFeedback, &g_pbGoToCue, &g_panelSetFader, &g_panelFaderInput,
-                              &g_pbRecord};
+                              &g_pbRecord, &g_cueSetChannel, &g_cuesRefresh, &g_cueChanged, &g_userMayEdit};
 
 // percent (0..100) -> intensity value, MagicQ's own table (used by 5H)
 constexpr uint64_t kPercentTable = 0x101e28989;
@@ -568,6 +581,27 @@ int cueIndexById(int pb1, double id)
     return -1;
 }
 
+constexpr uint64_t kCueStore = 0x101bb6148; // Cue *[] indexed by Q
+
+// Fold each fine channel into its coarse partner (same head + attribute, the channel before it).
+QList<ProgValue> foldFine(const QList<ProgValue> &in)
+{
+    QList<ProgValue> merged;
+    QList<ProgValue> fines;
+    for (const ProgValue &v : in) (v.isFine ? fines : merged) << v;
+    for (const ProgValue &f : std::as_const(fines)) {
+        bool paired = false;
+        for (ProgValue &c : merged)
+            if (c.head == f.head && c.attr == f.attr && c.channel == f.channel - 1 && c.sixteenBit) {
+                c.fine = f.value;
+                paired = true;
+                break;
+            }
+        if (!paired) merged << f; // keep it visible rather than dropping data
+    }
+    return merged;
+}
+
 // Programmer contents: linked list of channel records (first 0x101c30d50, next at +0x08), the
 // list prog_remove_channel (FUN_100276294) unlinks from. Record +0x68 bit1 = in programmer,
 // +0x30 head number, +0x20 channel within head, +0x3c attribute, +0x72 value (0..255).
@@ -594,22 +628,8 @@ QList<ProgValue> programmer(bool *ok)
         v.sixteenBit = kind & 0x4;    // +0x34 bit2: coarse channel of a 16-bit attribute
         out << v;
     }
-    // Fold each fine channel into its coarse partner (same head + attribute, the channel before it).
-    QList<ProgValue> merged;
-    QList<ProgValue> fines;
-    for (const ProgValue &v : std::as_const(out)) (v.isFine ? fines : merged) << v;
-    for (const ProgValue &f : std::as_const(fines)) {
-        bool paired = false;
-        for (ProgValue &c : merged)
-            if (c.head == f.head && c.attr == f.attr && c.channel == f.channel - 1 && c.sixteenBit) {
-                c.fine = f.value;
-                paired = true;
-                break;
-            }
-        if (!paired) merged << f; // keep it visible rather than dropping data
-    }
     if (ok) *ok = true;
-    return merged;
+    return foldFine(out);
 }
 
 RecordResult recordCue(int pb1, RecordMode mode, double cueId)
@@ -634,6 +654,122 @@ RecordResult recordCue(int pb1, RecordMode mode, double cueId)
     // On success MagicQ always rewrites it; on early refusal it may be left from the last record.
     if (ok || msg != msgBefore) out.message = msg.trimmed();
     out.result = ok ? PbResult::Ok : PbResult::Refused;
+    return out;
+}
+
+// Cue store slot (&cueStore[Q]) of the cue with id cueId on playback pb1; 0 if none.
+uint64_t cueSlot(int pb1, double cueId, PbResult *why)
+{
+    uint64_t stack = 0, entries = 0;
+    uint16_t count = 0;
+    *why = PbResult::NoStack;
+    if (!rd(kPbStacks + uint64_t(g_slide) + uint64_t(pb1 - 1) * 8, &stack) || !stack || !rd(stack + 0x08, &entries)
+        || !rd(stack + 0x18, &count) || !entries)
+        return 0;
+    *why = PbResult::BadCue;
+    for (uint16_t i = 0; i < count; ++i) {
+        float id = 0;
+        uint16_t q = 0;
+        if (!rd(entries + uint64_t(i) * kCueEntrySize, &id) || !rd(entries + uint64_t(i) * kCueEntrySize + 0x14, &q)) return 0;
+        if (qAbs(double(id) - cueId) >= 0.0005) continue;
+        if (q == 0 || q > 10000) return 0;
+        const uint64_t slot = kCueStore + uint64_t(g_slide) + uint64_t(q) * 8;
+        uint64_t cue = 0;
+        return (rd(slot, &cue) && cue) ? slot : 0;
+    }
+    return 0;
+}
+
+QList<ProgValue> cueValues(int pb1, double cueId, PbResult *result)
+{
+    QList<ProgValue> out;
+    *result = PbResult::Unavailable;
+    if (pb1 < 1 || pb1 > kPlaybacks) { *result = PbResult::NotAllowed; return out; }
+    Tables t;
+    if (!tables(&t) || !onGuiThread("cueValues")) return out;
+    PbResult why;
+    const uint64_t slot = cueSlot(pb1, cueId, &why);
+    uint64_t cue = 0, entries = 0;
+    uint32_t n = 0;
+    if (!slot) { *result = why; return out; }
+    if (!rd(slot, &cue) || !rd(cue + 0x08, &entries) || !rd(cue + 0x10, &n) || n > 0x100000) return out;
+    for (uint32_t i = 0; i < n && entries; ++i) {
+        uint32_t chan = 0;
+        uint8_t value = 0;
+        if (!rd(entries + uint64_t(i) * 8, &chan) || !rd(entries + uint64_t(i) * 8 + 4, &value)) return {};
+        if (chan == 0 || chan > t.count) continue;
+        const uint64_t rec = t.heads + uint64_t(chan) * kRecSize;
+        uint32_t head = 0, attr = 0, kind = 0;
+        uint16_t ch = 0;
+        if (!rd(rec + 0x30, &head) || !rd(rec + 0x3c, &attr) || !rd(rec + 0x34, &kind) || !rd(rec + 0x20, &ch)) return {};
+        ProgValue v{int(head), int(ch), int(attr), int(value)};
+        v.isFine = kind & 0x8;
+        v.sixteenBit = kind & 0x4;
+        out << v;
+    }
+    *result = PbResult::Ok;
+    return foldFine(out);
+}
+
+CueEditResult setCueValues(int pb1, double cueId, const QList<CueValue> &values)
+{
+    CueEditResult out;
+    auto failWith = [&](PbResult r, const QString &msg) { out.result = r; out.error = msg; return out; };
+    if (pb1 < 1 || pb1 > kControllablePlaybacks) return failWith(PbResult::NotAllowed, {});
+    if (!ready({&g_cueSetChannel, &g_cuesRefresh, &g_cueChanged, &g_userMayEdit}, "setCueValues") || !onGuiThread("setCueValues"))
+        return failWith(PbResult::Unavailable, {});
+    uint8_t locked = 0;
+    if (rd(kConsoleLocked + uint64_t(g_slide), &locked) && locked) return failWith(PbResult::Locked, {});
+    Tables t;
+    if (!tables(&t)) return failWith(PbResult::Unavailable, {});
+
+    PbResult why;
+    const uint64_t slot = cueSlot(pb1, cueId, &why);
+    if (!slot) return failWith(why, {});
+    uint64_t cue = 0;
+
+    // Resolve every value to channel records first, so nothing is written if any value is bad.
+    struct Write { uint32_t chan; uint8_t value; };
+    QList<Write> writes;
+    for (const CueValue &v : values) {
+        uint32_t first = 0;
+        if (v.head < 1 || v.head > 0x32001 || !rd(t.map + uint64_t(v.head) * 4, &first) || !first || first > t.count)
+            return failWith(PbResult::BadCue, QStringLiteral("head %1 is not patched").arg(v.head));
+        bool found = false;
+        // A head's channel records are consecutive (all elements); stop at the next head.
+        for (uint32_t idx = first; idx <= t.count && idx < first + 4096; ++idx) {
+            const uint64_t rec = t.heads + uint64_t(idx) * kRecSize;
+            uint32_t head = 0, attr = 0, kind = 0;
+            uint64_t type = 0;
+            if (!rd(rec + 0x30, &head) || head != uint32_t(v.head)) break;
+            if (!rd(rec + 0x18, &type) || !type) break;
+            if (!rd(rec + 0x3c, &attr) || attr != uint32_t(v.attr) || !rd(rec + 0x34, &kind)) continue;
+            const bool fine = kind & 0x8;
+            // Fine byte default: intensity expands 8->16 bit (255 = 255.255 = FULL, as MagicQ records it);
+            // other attributes get .0, as the programmer records them.
+            const int fineValue = v.fine >= 0 ? v.fine : (v.attr == 0 ? v.value : 0);
+            writes << Write{idx, uint8_t(fine ? fineValue : v.value)};
+            found = true;
+        }
+        if (!found) return failWith(PbResult::BadCue, QStringLiteral("head %1 has no attribute %2").arg(v.head).arg(v.attr));
+    }
+    for (const Write &w : std::as_const(writes))
+        if (!fn<int (*)(uint32_t)>(g_userMayEdit)(w.chan))
+            return failWith(PbResult::NotAllowed, QStringLiteral("not allowed by the current MagicQ user"));
+
+    for (const Write &w : std::as_const(writes)) {
+        if (!fn<int (*)(uint32_t, uint32_t, uint32_t, void *, uint64_t *)>(g_cueSetChannel)(
+                w.chan, w.value, 0, nullptr, reinterpret_cast<uint64_t *>(slot))) {
+            out.error = QStringLiteral("MagicQ could not store the value (out of memory?)");
+            break; // the ones before are stored; still run the bookkeeping below
+        }
+        ++out.written;
+    }
+    if (!rd(slot, &cue) || !cue) return failWith(PbResult::Unavailable, {}); // reallocated by cue_set_channel
+    *reinterpret_cast<volatile uint32_t *>(cue + 0x8c) |= 1;               // "modified", as the Cue window does
+    fn<void (*)()>(g_cuesRefresh)();
+    fn<int (*)(uint64_t)>(g_cueChanged)(cue);
+    out.result = out.error.isEmpty() ? PbResult::Ok : PbResult::Refused;
     return out;
 }
 
@@ -662,7 +798,9 @@ QByteArray debugRead(uint64_t base, bool deref, qint64 offset, int len, QString 
     return buf;
 }
 #else
+QList<ProgValue> cueValues(int, double, PbResult *r) { *r = PbResult::Unavailable; return {}; }
 RecordResult recordCue(int, RecordMode, double) { return {}; }
+CueEditResult setCueValues(int, double, const QList<CueValue> &) { return {}; }
 QString confirmDialogText() { return {}; }
 QList<ProgValue> programmer(bool *ok) { if (ok) *ok = false; return {}; }
 PbResult playbackGo(int) { return PbResult::Unavailable; }

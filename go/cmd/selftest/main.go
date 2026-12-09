@@ -146,6 +146,27 @@ func progFine(head, attr int) bool {
 	return false
 }
 
+// cueHas: head/attr in the cue with value (and fine, -1 = don't care).
+func cueHas(pb int, cue float64, head, attr, value, fine int) bool {
+	ph, err := c.Cue(pb, cue)
+	if err != nil {
+		return false
+	}
+	for _, h := range ph {
+		for _, v := range h.Values {
+			if h.Head == head && v.Attr == attr && v.Value == value && (fine < 0 || (v.Fine != nil && *v.Fine == fine)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func cueDump(pb int, cue float64) []magicplug.ProgHead {
+	ph, _ := c.Cue(pb, cue)
+	return ph
+}
+
 func progDump() []magicplug.ProgHead {
 	ph, _ := c.Programmer()
 	return ph
@@ -397,6 +418,54 @@ func main() {
 			want++
 		}
 		check("PB3 stack size only changed by creating cue 100", playback(3).Cues == want, "%+v want %d", playback(3), want)
+		_ = c.PlaybackRelease(3)
+		_ = c.ClearProgrammer()
+		_ = c.ClearSelection()
+		settle()
+	}
+
+	// Edits PB3 cue 100 directly (created by the record section) and checks the programmer is untouched.
+	if section("cueedit") {
+		if playback(3).Active {
+			_ = c.PlaybackRelease(3)
+		}
+		_ = c.ClearSelection()
+		_ = c.ClearProgrammer()
+		pace()
+		_, _ = c.SelectHeads(1, 2)
+		_ = c.SetIntensity(30)
+		pace()
+		progBefore := fmt.Sprint(progDump())
+		_, err := c.Cue(3, 100)
+		check("cue.get PB3 cue 100", err == nil, "%v", err)
+		fine := 20
+		n, err := c.SetCueValues(3, 100, []magicplug.CueValue{
+			{Head: 4, Attr: "intensity", Value: 77},
+			{Head: 5, Attr: "pan", Value: 10, Fine: &fine},
+			{Head: 6, Attr: 0, Value: 255},
+		})
+		check("set 3 values (5 channels)", err == nil && n == 5, "%v n=%d", err, n)
+		check("cue has head 4 intensity 77", cueHas(3, 100, 4, 0, 77, -1), "%+v", cueDump(3, 100))
+		check("cue has head 5 pan 10.20", cueHas(3, 100, 5, 4, 10, 20), "%+v", cueDump(3, 100))
+		check("16-bit intensity 255 stored as 255.255", cueHas(3, 100, 6, 0, 255, 255), "%+v", cueDump(3, 100))
+		n, err = c.SetCueValues(3, 100, []magicplug.CueValue{{Head: 4, Attr: "intensity", Value: 12}})
+		check("change existing value", err == nil && n == 1 && cueHas(3, 100, 4, 0, 12, -1), "%v %+v", err, cueDump(3, 100))
+		_, err = c.SetCueValues(3, 100, []magicplug.CueValue{{Head: 2, Attr: 0, Value: 99}, {Head: 1, Attr: "pan", Value: 1}})
+		check("dimmer has no pan: refused", errCode(err) == -32602, "%v", err)
+		check("refused request wrote nothing", !cueHas(3, 100, 2, 0, 99, -1), "%+v", cueDump(3, 100))
+		_, err = c.SetCueValues(3, 100, []magicplug.CueValue{{Head: 999, Attr: 0, Value: 1}})
+		check("unpatched head refused", errCode(err) == -32602, "%v", err)
+		_, err = c.SetCueValues(3, 9999, []magicplug.CueValue{{Head: 1, Attr: 0, Value: 1}})
+		check("missing cue refused", errCode(err) == -32602, "%v", err)
+		_, err = c.SetCueValues(11, 1, []magicplug.CueValue{{Head: 1, Attr: 0, Value: 1}})
+		check("PB11 refused", errCode(err) == 13, "%v", err)
+		noErr("PB3 go + jump 100", c.PlaybackGo(3))
+		pace()
+		_ = c.PlaybackJump(3, 100)
+		settle()
+		n, err = c.SetCueValues(3, 100, []magicplug.CueValue{{Head: 4, Attr: "intensity", Value: 200}})
+		check("edit the running cue", err == nil && n == 1 && cueHas(3, 100, 4, 0, 200, -1), "%v", err)
+		check("programmer untouched", fmt.Sprint(progDump()) == progBefore, "before %s after %v", progBefore, progDump())
 		_ = c.PlaybackRelease(3)
 		_ = c.ClearProgrammer()
 		_ = c.ClearSelection()

@@ -105,6 +105,23 @@ struct RecordResult {
 // cueId 0 = next free cue (New) / let MagicQ pick.
 RecordResult recordCue(int playback, RecordMode mode, double cueId);
 
+// ---- editing recorded cues without the programmer (as the Cue window does) ----
+struct CueValue {
+    int head = 0;
+    int attr = 0;
+    int value = 0;  // 0..255 (coarse byte for 16-bit attributes)
+    int fine = -1;  // fine byte of 16-bit attributes (-1: = value for intensity, 0 otherwise)
+};
+struct CueEditResult {
+    PbResult result = PbResult::Unavailable; // BadCue: no such cue / head / attribute (see error)
+    QString error;
+    int written = 0; // channel values stored
+};
+// Values recorded in the cue with id cueId on playback pb (1..202, read-only), fine channels folded.
+QList<ProgValue> cueValues(int playback, double cueId, PbResult *result);
+// Adds or changes values in the cue with id cueId on playback pb (1..10); all values are checked first.
+CueEditResult setCueValues(int playback, double cueId, const QList<CueValue> &values);
+
 // Question shown by MagicQ's ConfirmDialog, empty if none is open.
 QString confirmDialogText();
 

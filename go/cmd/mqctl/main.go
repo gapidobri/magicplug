@@ -3,6 +3,8 @@
 //	mqctl heads            list heads (number, name, personality, channels)
 //	mqctl sel              print the current selection
 //	mqctl prog             print the programmer contents
+//	mqctl cue 3 50         print the values recorded in PB3 cue 50
+//	mqctl cueset 3 50 1 intensity 200 [fine]   set a value in a recorded cue (no programmer)
 //	mqctl watch            print the selection whenever it changes
 //	mqctl pb               playback states
 //	mqctl cues             print every cue Go / release live
@@ -91,21 +93,29 @@ func main() {
 			if len(ph) == 0 {
 				fmt.Println("programmer is empty")
 			}
-			for _, h := range ph {
-				fmt.Printf("head %d:", h.Head)
-				for _, v := range h.Values {
-					name := v.Name
-					if name == "" {
-						name = fmt.Sprintf("attr%d", v.Attr)
-					}
-					if v.Fine != nil {
-						fmt.Printf("  %s=%d.%d", name, v.Value, *v.Fine)
-					} else {
-						fmt.Printf("  %s=%d", name, v.Value)
-					}
-				}
-				fmt.Println()
+			printHeads(ph)
+		}
+	case "cue":
+		var ph []magicplug.ProgHead
+		if ph, err = c.Cue(int(num(a, 1, 0)), num(a, 2, 0)); err == nil {
+			if len(ph) == 0 {
+				fmt.Println("cue has no values")
 			}
+			printHeads(ph)
+		}
+	case "cueset":
+		if len(a) < 6 {
+			err = fmt.Errorf("usage: mqctl cueset <pb> <cue> <head> <attr> <value> [fine]")
+			break
+		}
+		v := magicplug.CueValue{Head: int(num(a, 3, 0)), Attr: attrArg(a[4]), Value: int(num(a, 5, 0))}
+		if len(a) > 6 {
+			f := int(num(a, 6, 0))
+			v.Fine = &f
+		}
+		var n int
+		if n, err = c.SetCueValues(int(num(a, 1, 0)), num(a, 2, 0), []magicplug.CueValue{v}); err == nil {
+			fmt.Println("written:", n)
 		}
 	case "sel":
 		var hs []int
@@ -234,4 +244,30 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func printHeads(ph []magicplug.ProgHead) {
+	for _, h := range ph {
+		fmt.Printf("head %d:", h.Head)
+		for _, v := range h.Values {
+			name := v.Name
+			if name == "" {
+				name = fmt.Sprintf("attr%d", v.Attr)
+			}
+			if v.Fine != nil {
+				fmt.Printf("  %s=%d.%d", name, v.Value, *v.Fine)
+			} else {
+				fmt.Printf("  %s=%d", name, v.Value)
+			}
+		}
+		fmt.Println()
+	}
+}
+
+// attrArg: "pan" stays a name, "4" becomes the number 4.
+func attrArg(s string) any {
+	if n, err := strconv.Atoi(s); err == nil {
+		return n
+	}
+	return s
 }

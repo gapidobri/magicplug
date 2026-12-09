@@ -261,6 +261,33 @@ func (c *Client) UpdateCue(pb int) (RecordResult, error) {
 	return r, err
 }
 
+// Cue returns the values recorded in cue id on playback pb (1..202), grouped by head;
+// same shape as Programmer(). Values tracking in from earlier cues are not included.
+func (c *Client) Cue(pb int, cue float64) ([]ProgHead, error) {
+	var r struct{ Heads []ProgHead }
+	err := c.Call("cue.get", map[string]any{"playback": pb, "cue": cue}, &r)
+	return r.Heads, err
+}
+
+// CueValue is one value for SetCueValues. Attr is an attribute name or number.
+// Fine (16-bit attributes) defaults to Value for intensity (255 = FULL) and 0 otherwise.
+type CueValue struct {
+	Head  int  `json:"head"`
+	Attr  any  `json:"attr"`
+	Value int  `json:"value"`
+	Fine  *int `json:"fine,omitempty"`
+}
+
+// SetCueValues adds or changes values in an already recorded cue (playbacks 1..10), the way
+// MagicQ's Cue window does: the programmer is not used or changed, running playbacks update.
+// All values are checked first; nothing is written if any is invalid. Returns the number of
+// channel values written (16-bit attributes count twice).
+func (c *Client) SetCueValues(pb int, cue float64, values []CueValue) (int, error) {
+	var r struct{ Written int }
+	err := c.Call("cue.set", map[string]any{"playback": pb, "cue": cue, "values": values}, &r)
+	return r.Written, err
+}
+
 // Screenshot saves MagicQ's main window as a PNG and returns the file path.
 func (c *Client) Screenshot() (string, error) {
 	var r struct{ Path string }
