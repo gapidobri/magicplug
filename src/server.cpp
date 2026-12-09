@@ -47,6 +47,8 @@ struct Client {
     QHash<QString, QPointer<QAction>> menu; // id -> action this plugin added
     double tokens = kActionBurst;
     QElapsedTimer refill;
+    double levelTokens = 120;     // playback.level: own budget (effects send many updates)
+    QElapsedTimer levelRefill;
 };
 
 // Attribute numbers from the MagicQ manual ("ChamSys Remote Protocol" → "Attribute Numbers").
@@ -160,6 +162,27 @@ bool takeToken(Client *c)
     return true;
 }
 
+// playback.level budget: 100/s sustained, burst 120 (enough for a 60 fps effect on one playback).
+bool takeLevelToken(Client *c)
+{
+    if (!c->levelRefill.isValid()) c->levelRefill.start();
+    c->levelTokens = qMin(120.0, c->levelTokens + c->levelRefill.restart() / 1000.0 * 100.0);
+    if (c->levelTokens < 1.0) return false;
+    c->levelTokens -= 1.0;
+    return true;
+}
+
+QString pbError(native::PbResult r)
+{
+    switch (r) {
+    case native::PbResult::NotAllowed: return QStringLiteral("only playbacks 1..%1 can be controlled").arg(native::kControllablePlaybacks);
+    case native::PbResult::NoStack: return QStringLiteral("playback has no cue stack");
+    case native::PbResult::NotActive: return QStringLiteral("playback is not active");
+    case native::PbResult::BadCue: return QStringLiteral("no such cue in this stack");
+    default: return native::status();
+    }
+}
+
 // Remote Protocol programming commands that change files / power / recorded show data.
 // Refused over the socket until a capability system exists.
 bool isRestrictedCommand(const QByteArray &cmd, QString *why)
@@ -213,7 +236,8 @@ void handle(Client *c, const QByteArray &line)
                                                    QStringLiteral("programmer.intensity"), QStringLiteral("programmer.attribute"),
                                                    QStringLiteral("selection.add"), QStringLiteral("selection.remove"),
                                                    QStringLiteral("selection.clear"), QStringLiteral("selection.group"),
-                                                   QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"), QStringLiteral("playback.get"),
+                                                   QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"), QStringLiteral("playback.get"), QStringLiteral("playback.go"), QStringLiteral("playback.release"),
+                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"),
                                                    QStringLiteral("subscribe"), QStringLiteral("unsubscribe"),
                                                    QStringLiteral("menu.add"), QStringLiteral("menu.remove"),
                                                    QStringLiteral("log"), QStringLiteral("ping")}},
@@ -274,6 +298,37 @@ void handle(Client *c, const QByteArray &line)
                                 {QStringLiteral("personality"), h.personality}, {QStringLiteral("channels"), h.channels}};
         return reply(c, id, QJsonObject{{QStringLiteral("heads"), list}});
     }
+    // ---- playback control (1..kControllablePlaybacks) ----
+    if (method.startsWith(QLatin1String("playback.")) && method != QLatin1String("playback.get")) {
+        const int pb = p.value(QStringLiteral("playback")).toInt(0);
+        native::PbResult r;
+        if (method == QLatin1String("playback.level")) {
+            const QJsonValue lv = p.value(QStringLiteral("level"));
+            if (!lv.isDouble() || lv.toDouble() < 0 || lv.toDouble() > 100)
+                return fail(c, id, InvalidParams, QStringLiteral("level: 0..100 (percent)"));
+            if (!takeLevelToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many level updates per second"));
+            r = native::playbackLevel(pb, lv.toDouble());
+        } else if (method == QLatin1String("playback.go") || method == QLatin1String("playback.release")
+                   || method == QLatin1String("playback.jump")) {
+            int index = -1;
+            if (method == QLatin1String("playback.jump")) {
+                if (p.contains(QStringLiteral("index"))) index = p.value(QStringLiteral("index")).toInt(-1);
+                else if (p.value(QStringLiteral("cue")).isDouble()) index = native::cueIndexById(pb, p.value(QStringLiteral("cue")).toDouble());
+                else return fail(c, id, InvalidParams, QStringLiteral("need cue (id as shown) or index (0-based)"));
+                if (index < 0) return fail(c, id, InvalidParams, pbError(native::PbResult::BadCue));
+            }
+            if (!takeToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many actions per second"));
+            r = method == QLatin1String("playback.go")        ? native::playbackGo(pb)
+                : method == QLatin1String("playback.release") ? native::playbackRelease(pb)
+                                                              : native::playbackJump(pb, index);
+        } else {
+            return fail(c, id, MethodNotFound, QStringLiteral("unknown method"));
+        }
+        if (r == native::PbResult::Ok) return reply(c, id, QJsonObject{});
+        return fail(c, id, r == native::PbResult::Unavailable ? Unavailable
+                         : r == native::PbResult::NotAllowed ? NotPermitted : InvalidParams, pbError(r));
+    }
+
     if (method == QLatin1String("playback.get")) {
         native::PlaybackFrame f;
         if (!native::readPlaybackFrame(&f)) return fail(c, id, Unavailable, native::status());

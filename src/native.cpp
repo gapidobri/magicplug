@@ -84,9 +84,40 @@ Binding g_setAttr{"set_attr_selected", 0x10027a0c8,
     "ff4302d1e923026dfc6f03a9fa6704a9f85f05a9f65706a9f44f07a9fd7b08a9"
     "fd030291f50303aaf30302aaf40300aa281c0012297c08533f1c1072f91f8052"};
 
+// void pb_activate(uint pb, int, uint)   (A / G on an inactive playback: (pb,0,0))
+Binding g_pbActivate{"pb_activate", 0x1006de8c0,
+    "ff4302d1fc6f03a9fa6704a9f85f05a9f65706a9f44f07a9fd7b08a9fd030291"
+    "f30300aa169a00b0d6c23591c05a60f8202d00b4086c4239e82c0837f4990090"};
+
+// void pb_go(uint pb)   (G on an active playback)
+Binding g_pbGo{"pb_go", 0x1006e0f44,
+    "ffc301d1fa6702a9f85f03a9f65704a9f44f05a9fd7b06a9fd830191f30300aa"
+    "96aa00d0d6d23091c102407961001037e00313aad4c5fe97f79900f0f7c23591"};
+
+// ulong pb_release(uint pb, int useTime, int)   (R: (pb,0,0))
+Binding g_pbRelease{"pb_release", 0x1006dde40,
+    "ff4302d1e923026dfc6f03a9fa6704a9f85f05a9f65706a9f44f07a9fd7b08a9"
+    "fd030291f60302aaf70301aaf30300aa970dee971b9a00d07bc33591685b73f8"};
+
+// void pb_set_level(uint pb, uint level /*0..256*/)   (L; same array the fader writes)
+Binding g_pbSetLevel{"pb_set_level", 0x1006dfb6c,
+    "f657bda9f44f01a9fd7b02a9fd830091e89900d008c13d9115d96078bf02016b"
+    "80030054f30301aaf40300aa967e40930179367888aa00f008e1309108014039"};
+
+// void pb_fader_feedback(uint pb, uint level, int)   (L calls it after set_level with 1)
+Binding g_pbFaderFeedback{"pb_fader_feedback", 0x10069e284,
+    "f44fbea9fd7b01a9fd430091f30302aaf40301aaa411ef97c000f837e10314aa"
+    "e20313aafd7b41a9f44fc2a8a6ffff17fd7b41a9f44fc2a8c0035fd6f657bda9"};
+
+// void go_to_cue(uint pb, uint cueIndex, int, ulong)   (B/F/J: (pb, idx, 1, 0))
+Binding g_pbGoToCue{"pb_go_to_cue", 0x1006df478,
+    "f85fbca9f65701a9f44f02a9fd7b03a9fdc30091169a0090d6c23591c85a60f8"
+    "881000b4093140793f00096b22100054f40303aaf50302aaf30300aa01690479"};
+
 Binding *const kBindings[] = {&g_remoteExecLocal, &g_clearProgrammer, &g_resetProgCache, &g_selectHead,
                               &g_deselectHead, &g_deselectAll, &g_selectGroup, &g_markWindowsDirty,
-                              &g_timingInit, &g_setAttr};
+                              &g_timingInit, &g_setAttr, &g_pbActivate, &g_pbGo, &g_pbRelease,
+                              &g_pbSetLevel, &g_pbFaderFeedback, &g_pbGoToCue};
 
 // percent (0..100) -> intensity value, MagicQ's own table (used by 5H)
 constexpr uint64_t kPercentTable = 0x101e28989;
@@ -407,6 +438,85 @@ CueInfo cueInfo(int pb, int cueIndex)
     return ci;
 }
 
+// ---- playback control: mirrors the A/G/R/L/J remote handlers, minus their gate ----------
+// The remote gate (FUN_1006513bc) is feature_enabled(1) + licence/hardware limits on playback
+// numbers. We never call or copy that licence logic; instead we only control playbacks 1..10,
+// which that gate (and MagicQ PC's UI) always allows.
+namespace {
+PbResult pbCheck(int pb1, std::initializer_list<const Binding *> need, const char *what, int *pb)
+{
+    if (pb1 < 1 || pb1 > kControllablePlaybacks) return PbResult::NotAllowed;
+    if (!ready(need, what) || !onGuiThread(what)) return PbResult::Unavailable;
+    *pb = pb1 - 1;
+    return PbResult::Ok;
+}
+uint64_t stackOf(int pb)
+{
+    uint64_t st = 0;
+    rd(kPbStacks + uint64_t(g_slide) + uint64_t(pb) * 8, &st);
+    return st;
+}
+int16_t pbShort(uint64_t arr, int pb)
+{
+    int16_t v = 0;
+    rd(arr + uint64_t(g_slide) + uint64_t(pb) * 2, &v);
+    return v;
+}
+}
+
+PbResult playbackGo(int pb1)
+{
+    int pb;
+    if (auto r = pbCheck(pb1, {&g_pbGo, &g_pbActivate}, "playbackGo", &pb); r != PbResult::Ok) return r;
+    if (!stackOf(pb)) return PbResult::NoStack;
+    if (pbShort(kPbActive, pb)) fn<void (*)(uint32_t)>(g_pbGo)(uint32_t(pb));
+    else fn<void (*)(uint32_t, int, uint32_t)>(g_pbActivate)(uint32_t(pb), 0, 0);
+    log(QStringLiteral("playback %1 go").arg(pb1));
+    return PbResult::Ok;
+}
+
+PbResult playbackRelease(int pb1)
+{
+    int pb;
+    if (auto r = pbCheck(pb1, {&g_pbRelease}, "playbackRelease", &pb); r != PbResult::Ok) return r;
+    if (!pbShort(kPbActive, pb)) return PbResult::NotActive;
+    fn<uint64_t (*)(uint32_t, int, int)>(g_pbRelease)(uint32_t(pb), 0, 0);
+    log(QStringLiteral("playback %1 release").arg(pb1));
+    return PbResult::Ok;
+}
+
+PbResult playbackLevel(int pb1, double percent)
+{
+    int pb;
+    if (auto r = pbCheck(pb1, {&g_pbSetLevel, &g_pbFaderFeedback}, "playbackLevel", &pb); r != PbResult::Ok) return r;
+    if (!stackOf(pb)) return PbResult::NoStack;
+    const uint32_t level = uint32_t(qBound(0.0, percent, 100.0) * 256.0 / 100.0); // L handler's formula
+    fn<void (*)(uint32_t, uint32_t)>(g_pbSetLevel)(uint32_t(pb), level);
+    fn<void (*)(uint32_t, uint32_t, int)>(g_pbFaderFeedback)(uint32_t(pb), level, 1);
+    return PbResult::Ok; // not logged: plugins may call this many times per second
+}
+
+PbResult playbackJump(int pb1, int cueIndex)
+{
+    int pb;
+    if (auto r = pbCheck(pb1, {&g_pbGoToCue}, "playbackJump", &pb); r != PbResult::Ok) return r;
+    const CueInfo ci = cueInfo(pb, 0);
+    if (!ci.ok || ci.count == 0) return PbResult::NoStack;
+    if (cueIndex < 0 || cueIndex >= ci.count) return PbResult::BadCue;
+    fn<void (*)(uint32_t, uint32_t, int, uint64_t)>(g_pbGoToCue)(uint32_t(pb), uint32_t(cueIndex), 1, 0);
+    log(QStringLiteral("playback %1 jump to cue index %2").arg(pb1).arg(cueIndex));
+    return PbResult::Ok;
+}
+
+int cueIndexById(int pb1, double id)
+{
+    const int pb = pb1 - 1;
+    const CueInfo first = cueInfo(pb, 0);
+    for (int i = 0; first.ok && i < first.count; ++i)
+        if (qAbs(cueInfo(pb, i).id - id) < 0.0005) return i;
+    return -1;
+}
+
 // DEBUG ONLY (MAGICPLUG_DEBUG=1): safe read of MagicQ memory for reverse engineering.
 // base = unslid static address; deref = read the pointer stored there first; then + offset.
 QByteArray debugRead(uint64_t base, bool deref, qint64 offset, int len, QString *err)
@@ -422,6 +532,11 @@ QByteArray debugRead(uint64_t base, bool deref, qint64 offset, int len, QString 
     return buf;
 }
 #else
+PbResult playbackGo(int) { return PbResult::Unavailable; }
+PbResult playbackRelease(int) { return PbResult::Unavailable; }
+PbResult playbackLevel(int, double) { return PbResult::Unavailable; }
+PbResult playbackJump(int, int) { return PbResult::Unavailable; }
+int cueIndexById(int, double) { return -1; }
 bool readPlaybackFrame(PlaybackFrame *f) { f->ok = false; return false; }
 CueInfo cueInfo(int, int) { return {}; }
 QByteArray debugRead(uint64_t, bool, qint64, int, QString *err) { *err = QStringLiteral("unsupported"); return {}; }

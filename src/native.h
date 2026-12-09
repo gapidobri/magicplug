@@ -67,6 +67,17 @@ struct CueInfo {
 };
 CueInfo cueInfo(int pb, int cueIndex);
 
+// ---- playback control (GUI thread). Playbacks are 1-based here. ----
+// Only playbacks 1..10 can be controlled: those are always available in MagicQ PC; higher
+// numbers depend on MagicQ's licence/hardware checks, which we don't call or copy.
+constexpr int kControllablePlaybacks = 10;
+enum class PbResult { Ok, Unavailable, NotAllowed, NoStack, NotActive, BadCue };
+PbResult playbackGo(int pb);                    // Go; activates an inactive playback
+PbResult playbackRelease(int pb);
+PbResult playbackLevel(int pb, double percent); // fader level 0..100
+PbResult playbackJump(int pb, int cueIndex);    // go to cue by 0-based position
+int cueIndexById(int pb, double cueId);         // -1 if not found
+
 // DEBUG ONLY: only works when MagicQ runs with MAGICPLUG_DEBUG=1.
 QByteArray debugRead(uint64_t base, bool deref, qint64 offset, int len, QString *err);
 

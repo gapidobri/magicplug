@@ -193,6 +193,27 @@ func (c *Client) Playbacks() ([]Playback, error) {
 	return r.Playbacks, err
 }
 
+// PlaybackGo presses Go on playback pb (1..10); activates it if it is off.
+func (c *Client) PlaybackGo(pb int) error {
+	return c.Call("playback.go", map[string]any{"playback": pb}, nil)
+}
+
+// PlaybackRelease releases playback pb (1..10).
+func (c *Client) PlaybackRelease(pb int) error {
+	return c.Call("playback.release", map[string]any{"playback": pb}, nil)
+}
+
+// PlaybackLevel sets the fader level (0..100 %) of playback pb (1..10), like moving the fader.
+// Up to 100 updates/s are allowed, so it can drive effects.
+func (c *Client) PlaybackLevel(pb int, percent float64) error {
+	return c.Call("playback.level", map[string]any{"playback": pb, "level": percent}, nil)
+}
+
+// PlaybackJump goes to the cue with the given id (as shown, e.g. 2 or 2.5) on playback pb (1..10).
+func (c *Client) PlaybackJump(pb int, cue float64) error {
+	return c.Call("playback.jump", map[string]any{"playback": pb, "cue": cue}, nil)
+}
+
 // CueGo is sent when a playback goes to a cue (Go, activation, or a jump).
 type CueGo struct {
 	Playback int     `json:"playback"`

@@ -5,6 +5,10 @@
 //	mqctl watch            print the selection whenever it changes
 //	mqctl pb               playback states
 //	mqctl cues             print every cue Go / release live
+//	mqctl go 1             Go on playback 1 (1..10)
+//	mqctl rel 1            release playback 1
+//	mqctl level 1 50       playback 1 fader to 50%
+//	mqctl jump 1 3         playback 1 to cue 3
 //	mqctl select 1 4       select heads 1..4 (head numbers as in Patch)
 //	mqctl deselect 2       deselect head 2
 //	mqctl group 3          select group 3
@@ -88,6 +92,14 @@ func main() {
 				}
 			}
 		}
+	case "go":
+		err = c.PlaybackGo(int(num(a, 1, 0)))
+	case "rel":
+		err = c.PlaybackRelease(int(num(a, 1, 0)))
+	case "level":
+		err = c.PlaybackLevel(int(num(a, 1, 0)), num(a, 2, -1))
+	case "jump":
+		err = c.PlaybackJump(int(num(a, 1, 0)), num(a, 2, -1))
 	case "cues":
 		err = c.OnCueGo(func(e magicplug.CueGo) {
 			fmt.Printf("PB%d go -> cue %g %q (index %d of %d)\n", e.Playback, e.Cue, e.Text, e.Index, e.Cues)

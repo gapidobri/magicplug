@@ -22,6 +22,10 @@ event     {"event": "<name>", "data": {…}}
 | `programmer.clear` | none | clears the programmer (undoable, same internals as CLEAR / `9H`) |
 | `patch.heads` | none | `{heads: [{number, name, personality, channels}, …]}`: all patched heads, by head number (as in Patch) |
 | `playback.get` | `playback` (optional, 1..202) | `{playbacks: [{playback, active, level (0..100 %), cues, index, cue, text}, …]}`: playbacks with a cue stack or active; `index`/`cue`/`text` only while active |
+| `playback.go` | `playback` (1..10) | Go; activates the playback if it is off |
+| `playback.release` | `playback` (1..10) | release |
+| `playback.level` | `playback` (1..10), `level` (0..100 %) | fader level, like moving the fader. Own rate limit: 100/s, burst 120 |
+| `playback.jump` | `playback` (1..10), `cue` (id as shown) or `index` (0-based) | go to that cue |
 | `selection.get` | none | `{heads: [101, 103, …]}`: selected head numbers in selection order |
 | `selection.add` / `selection.remove` | `from`, `to` (head numbers as in Patch, inclusive, ≤4096 per call) | `{matched}`: how many of those heads exist (same internals as `1H`/`2H`) |
 | `selection.clear` | none | deselect all (`3H`) |
@@ -67,3 +71,8 @@ react to tags like `@rain start`. Checked every 10 ms while subscribed, because 
 
 ### Event `playback.released`
 `{"event":"playback.released","data":{"playback":1}}`
+
+### Playback control limits
+Only playbacks **1..10** can be controlled (error 13 otherwise). MagicQ makes higher playback numbers available
+depending on licence and hardware. magicplug does not call or copy that licence logic, so it stays within the range
+MagicQ PC always allows. Reading (`playback.get`, `cue.go`) covers all 202.

@@ -1,0 +1,8 @@
+{
+  "name": "pulse",
+  "version": "0.1.0",
+  "description": "Cue tag @pulse <playback> [seconds]: pulses that playback's level, then restores it",
+  "exec": "pulse",
+  "args": [],
+  "enabled": true
+}
