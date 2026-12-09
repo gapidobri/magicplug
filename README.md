@@ -1,5 +1,7 @@
 # magicplug
 
+*Unofficial: not made by or affiliated with ChamSys. MagicQ is a trademark of ChamSys Ltd.*
+
 Plugin loader for ChamSys MagicQ on macOS. Works at the Qt level: no binary patching.
 
 Target: MagicQ 1.9.9.1, Qt 6.11.1 (bundled as `Contents/Frameworks/libQt6*.6.11.1.dylib`), universal arm64/x86_64.
@@ -17,6 +19,7 @@ uvx --from aqtinstall aqt install-qt mac desktop 6.11.1 clang_64 -O ~/Qt -m qt5c
 cmake -S . -B build -G Ninja && cmake --build build
 tools/run-magicq.sh          # dev: run MagicQ with build/libmagicplug.dylib
 tools/install.sh             # everyday: ~/Applications/MagicQ (magicplug).app launcher
+tools/build-manager.sh       # build/MagicQ Plugin Manager.app: setup, plugins, logs (docs/MANAGER.md)
 ```
 - Log: `~/Library/Logs/magicplug/magicplug.log`
 - Object-tree dumps: `~/Library/Application Support/magicplug/dumps/`. One is written 10 s after start

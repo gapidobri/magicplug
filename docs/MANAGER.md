@@ -1,4 +1,4 @@
-# magicplug Manager: install, plugins, settings (spec)
+# MagicQ Plugin Manager: install, plugins, settings (spec)
 
 Goal: anyone can install magicplug, add plugins from GitHub, configure and update them, and remove
 everything again, without scripts. MagicQ itself is never modified.
@@ -6,7 +6,7 @@ everything again, without scripts. MagicQ itself is never modified.
 ## Pieces
 | piece | what | where |
 |---|---|---|
-| **magicplug Manager.app** | Go + Wails desktop app: setup, plugins, settings, logs, updates. Works with MagicQ closed. The only piece that uses the network (GitHub). | `/Applications/magicplug Manager.app` |
+| **MagicQ Plugin Manager.app** | Go + Wails desktop app: setup, plugins, settings, logs, updates. Works with MagicQ closed. The only piece that uses the network (GitHub). | `/Applications/MagicQ Plugin Manager.app` |
 | **core** (`libmagicplug.dylib`) | runs inside MagicQ: socket API, starts/stops plugins, enforces permissions, serves settings. Stays local-only. Shipped inside the Manager bundle and copied out on install. | `~/Library/Application Support/magicplug/` |
 | **launcher** | "MagicQ (magicplug).app": starts the stock MagicQ with the core injected. Created by the Manager. | `~/Applications/` |
 | **in-MagicQ menu** | magicplug menu: status, quick on/off per plugin, Stop all, Open Manager. | MagicQ menu bar |
@@ -103,7 +103,7 @@ crash.json               crash marker (which plugin was starting / last running)
 magicplug: 3 plugins running
 Plugins ▸  apcmini  ✓ running   ▸ Stop / Restart / Disable / Settings… / Open Log
 Stop All Plugins
-Open magicplug Manager…
+Open MagicQ Plugin Manager…
 ```
 "Settings…" opens the Manager at that plugin.
 
@@ -112,6 +112,12 @@ Open magicplug Manager…
 - Socket (when MagicQ runs): the Manager connects as a privileged client (`hello` with `client: "manager"`)
   for `plugins.list/start/stop/restart/reload` and live status events.
 
+## Building
+`tools/build-manager.sh` → `build/MagicQ Plugin Manager.app` (universal, core inside `Contents/Resources`, ad-hoc signed;
+`MAGICPLUG_SIGN_ID="Developer ID Application: …"` signs for real). UI work: `cd go/manager && ../../build/wails-cli/bin/wails dev`
+serves the UI with live Go bindings at http://localhost:34115. The frontend is plain HTML/CSS/JS in
+`go/manager/frontend/dist` (no npm build).
+
 ## Open questions
 - Apple Developer ID for signing and notarising the Manager (otherwise Gatekeeper warns on first open).
 - Updating the Manager itself: check magicplug's own GitHub releases and replace the app (Wails has no Sparkle).
@@ -119,7 +125,7 @@ Open magicplug Manager…
 ## Milestones
 1. **Core** (done): manifest v2 (`id`, `permissions`, `settings`, `magicq`/`api` versions), permission enforcement,
    `settings.get` + `settings.changed`, `state.json`, crash marker, safe start, Stop all, manager client.
-2. **Manager skeleton** (Wails): setup wizard (install / repair / uninstall, launcher, Dock), plugin list with
+2. **Manager skeleton** (Wails, done except the Dock entry): setup wizard (install / repair / uninstall, launcher, Dock), plugin list with
    status, start/stop/enable, log viewer.
 3. **GitHub**: install from repo, checksum, updates (staged), rollback, remove.
 4. **Settings UI** from the manifest; apcmini switched to settings.

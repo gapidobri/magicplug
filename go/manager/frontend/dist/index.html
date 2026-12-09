@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MagicQ Plugin Manager</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="drag"></div>
+<aside>
+  <div class="brand"><span class="logo">◆</span> Plugin Manager<div class="brand-sub">for MagicQ · magicplug</div></div>
+  <nav>
+    <a data-page="overview" class="active">Overview</a>
+    <a data-page="plugins">Plugins <span id="nav-count" class="count"></span></a>
+    <a data-page="logs">Logs</a>
+    <a data-page="setup">Setup</a>
+  </nav>
+  <div class="side-status" id="side-status"></div>
+  <div class="disclaimer">Unofficial. Not affiliated with ChamSys.</div>
+</aside>
+<main>
+  <section id="page-overview" class="page active">
+    <header><h1>Overview</h1></header>
+    <div class="hero" id="hero"></div>
+    <div class="facts" id="facts"></div>
+  </section>
+
+  <section id="page-plugins" class="page">
+    <header>
+      <h1>Plugins</h1>
+      <div class="tools">
+        <button id="btn-reload" title="Re-read the plugins folder in MagicQ">Reload</button>
+        <button id="btn-stopall" class="danger" title="Stop every plugin now">Stop all</button>
+      </div>
+    </header>
+    <p class="note" id="plugins-note"></p>
+    <div id="plugin-list" class="plugin-list"></div>
+  </section>
+
+  <section id="page-logs" class="page">
+    <header>
+      <h1>Logs</h1>
+      <div class="tools">
+        <select id="log-source"></select>
+        <label class="check"><input type="checkbox" id="log-follow" checked> Follow</label>
+        <button id="btn-log-open">Open in Console</button>
+        <button id="btn-diag">Copy diagnostics</button>
+      </div>
+    </header>
+    <pre id="log" class="log"></pre>
+  </section>
+
+  <section id="page-setup" class="page">
+    <header><h1>Setup</h1></header>
+    <div id="setup"></div>
+  </section>
+</main>
+<div id="toast" class="toast"></div>
+<dialog id="confirm">
+  <form method="dialog">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-text"></p>
+    <label class="check" id="confirm-extra"></label>
+    <menu><button value="cancel">Cancel</button><button value="ok" id="confirm-ok" class="primary">OK</button></menu>
+  </form>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>

@@ -139,7 +139,10 @@ void launch(Plugin *m)
     QObject::connect(p, &QProcess::finished, p, [m, p](int code, QProcess::ExitStatus st) {
         const bool crashed = st == QProcess::CrashExit;
         const qint64 ran = QDateTime::currentMSecsSinceEpoch() - m->startedAt;
-        m->lastExit = crashed ? QStringLiteral("crashed") : QStringLiteral("exited with code %1").arg(code);
+        // SIGTERM from stop() ends plugins that don't handle it with a "crash" exit status.
+        m->lastExit = m->stopping ? QStringLiteral("stopped")
+                      : crashed   ? QStringLiteral("crashed")
+                                  : QStringLiteral("exited with code %1").arg(code);
         m->pid = 0;
         appendLog(m, m->lastExit);
         log(QStringLiteral("plugins: %1 %2 after %3 s").arg(m->id, m->lastExit).arg(ran / 1000));

@@ -2,3 +2,8 @@ build/
 .DS_Store
 # Decompiled MagicQ code (Ghidra output). Regenerate with re/ghidra.sh; never commit/distribute.
 re/*.c
+
+# Manager (Wails) build output and generated JS bindings
+go/manager/build/bin/
+go/manager/frontend/wailsjs/
+.playwright-mcp/

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "MagicQ Plugin Manager",
+  "outputfilename": "MagicQ Plugin Manager",
+  "frontend:install": "",
+  "frontend:build": "",
+  "frontend:dir": "frontend",
+  "author": {"name": "magicplug"},
+  "info": {
+    "companyName": "magicplug",
+    "productName": "MagicQ Plugin Manager",
+    "productVersion": "0.1.0",
+    "comments": "Installs magicplug for ChamSys MagicQ and manages its plugins"
+  }
+}
