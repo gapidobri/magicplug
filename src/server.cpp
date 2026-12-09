@@ -67,7 +67,7 @@ const QHash<QString, QString> &methodPermissions()
         add("remote.command", {"command"});
         add("ui", {"menu.add", "menu.remove"});
         add("app", {"app.quit", "ui.screenshot", "plugins.start", "plugins.stop", "plugins.restart", "plugins.reload",
-                    "plugins.enable", "plugins.disable", "plugins.stopAll", "debug.read"});
+                    "plugins.enable", "plugins.disable", "plugins.stopAll", "plugins.refresh", "debug.read"});
         return m;
     }();
     return map;
@@ -392,7 +392,7 @@ void dispatch(Client *c, const QByteArray &line)
                                                    QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"), QStringLiteral("programmer.get"), QStringLiteral("playback.get"), QStringLiteral("playback.go"), QStringLiteral("playback.release"),
                                                    QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("cue.record"), QStringLiteral("cue.update"), QStringLiteral("cue.set"), QStringLiteral("cue.get"), QStringLiteral("cue.create"), QStringLiteral("stack.add"), QStringLiteral("stack.remove"), QStringLiteral("cue.delete"), QStringLiteral("exec.get"), QStringLiteral("exec.press"), QStringLiteral("exec.activate"), QStringLiteral("exec.release"), QStringLiteral("plugins.list"),
                                                    QStringLiteral("plugins.start"), QStringLiteral("plugins.stop"), QStringLiteral("plugins.restart"), QStringLiteral("plugins.reload"),
-                                                   QStringLiteral("plugins.enable"), QStringLiteral("plugins.disable"), QStringLiteral("plugins.stopAll"),
+                                                   QStringLiteral("plugins.enable"), QStringLiteral("plugins.disable"), QStringLiteral("plugins.stopAll"), QStringLiteral("plugins.refresh"),
                                                    QStringLiteral("settings.get"), QStringLiteral("settings.set"),
                                                    QStringLiteral("subscribe"), QStringLiteral("unsubscribe"),
                                                    QStringLiteral("menu.add"), QStringLiteral("menu.remove"),
@@ -480,6 +480,13 @@ void dispatch(Client *c, const QByteArray &line)
     if (method == QLatin1String("plugins.reload")) {
         // Deferred: reloading may stop the caller itself; answer first.
         QTimer::singleShot(0, g_server, [] { plugins::reload(); });
+        return reply(c, id, QJsonObject{});
+    }
+    if (method == QLatin1String("plugins.refresh")) { // the Manager installed, updated or removed one plugin
+        const QString target = pluginParam(p);
+        if (target == c->plugin) return fail(c, id, InvalidParams, QStringLiteral("a plugin cannot refresh itself"));
+        QString err;
+        if (!plugins::refresh(target, &err)) return fail(c, id, InvalidParams, err);
         return reply(c, id, QJsonObject{});
     }
     if (method == QLatin1String("plugins.stopAll")) {

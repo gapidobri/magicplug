@@ -134,6 +134,7 @@ react to tags like `@rain start`. Checked every 10 ms while subscribed, because 
 | `plugins.list` | none | `{plugins: [{id, name, version, author, description, state, status, running, enabled, disabledReason?, lastExit?, permissions, settings, api, magicq?, problems?, dir, log}]}`; `state`: running, stopped, crashing, failed, disabled, incompatible |
 | `plugins.start` / `stop` / `restart` / `enable` / `disable` | `id` (`name` still accepted) | control one plugin (a plugin may stop or restart itself; the reply comes first). `disable` keeps it from starting with MagicQ |
 | `plugins.stopAll` | none | stop every plugin (reply comes first) |
+| `plugins.refresh` | `id` | re-read one plugin folder after an install/update/removal: stops it, reloads its manifest, starts it if enabled; forgets it if the folder is gone. Other plugins keep running |
 | `plugins.reload` | none | stop all plugins, re-read the plugins folder, start the enabled ones (reply comes first) |
 
 Changing a plugin never needs a MagicQ restart: run `tools/install-go-plugins.sh`, then `mqctl reload`.

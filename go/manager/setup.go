@@ -50,7 +50,7 @@ type MagicQInfo struct {
 type SetupStatus struct {
 	MagicQ          MagicQInfo `json:"magicq"`
 	CoreInstalled   bool       `json:"coreInstalled"`
-	CoreCurrent     bool       `json:"coreCurrent"`  // installed core = the one inside this Manager
+	CoreCurrent     bool       `json:"coreCurrent"`   // installed core = the one inside this Manager
 	CoreAvailable   bool       `json:"coreAvailable"` // this Manager carries a core to install
 	LauncherOK      bool       `json:"launcherOk"`
 	Installed       bool       `json:"installed"` // core + launcher present

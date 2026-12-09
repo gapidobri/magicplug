@@ -25,12 +25,19 @@ type App struct {
 	ctx context.Context
 	p   paths
 
-	mu     sync.Mutex
-	conn   *magicplug.Client // live connection to magicplug inside MagicQ, nil when not running
-	safe   bool
-	cfg    managerConfig
-	status string // last status fingerprint, to emit "status" only on change
-	stop   chan struct{}
+	mu       sync.Mutex
+	conn     *magicplug.Client // live connection to magicplug inside MagicQ, nil when not running
+	safe     bool
+	cfg      managerConfig
+	status   string // last status fingerprint, to emit "status" only on change
+	stop     chan struct{}
+	headless bool // tests: no window, no Wails runtime
+}
+
+func (a *App) emit(name string, data ...any) {
+	if !a.headless {
+		runtime.EventsEmit(a.ctx, name, data...)
+	}
 }
 
 type managerConfig struct {
@@ -47,6 +54,29 @@ func (a *App) startup(ctx context.Context) {
 		_ = json.Unmarshal(b, &a.cfg)
 	}
 	go a.watch()
+	a.startBackground()
+}
+
+func (a *App) startBackground() {
+	go func() { // check plugin updates once at start
+		time.Sleep(3 * time.Second)
+		_, _ = a.CheckUpdates()
+	}()
+	// Leftover downloads from a previous run.
+	if ds, _ := filepath.Glob(filepath.Join(a.p.plugins, ".staging-*")); len(ds) > 0 {
+		for _, d := range ds {
+			os.RemoveAll(d)
+		}
+	}
+}
+
+// OpenURL opens a GitHub page in the browser (only github.com links).
+func (a *App) OpenURL(url string) error {
+	if !strings.HasPrefix(url, "https://github.com/") {
+		return errors.New("only GitHub links are opened")
+	}
+	runtime.BrowserOpenURL(a.ctx, url)
+	return nil
 }
 
 func (a *App) shutdown(context.Context) {
@@ -79,8 +109,8 @@ func (a *App) watch() {
 		fp := fmt.Sprintf("%v%v%v%v%v%v", st.Running, st.Connected, st.Installed, st.CoreCurrent, st.MagicQ.Version, st.SafeMode)
 		if fp != a.status {
 			a.status = fp
-			runtime.EventsEmit(a.ctx, "status", st)
-			runtime.EventsEmit(a.ctx, "plugins")
+			a.emit("status", st)
+			a.emit("plugins")
 		}
 		select {
 		case <-a.stop:
@@ -106,7 +136,7 @@ func (a *App) connect() {
 	if r.err != nil {
 		return
 	}
-	_ = r.c.On("plugins.changed", func(json.RawMessage) { runtime.EventsEmit(a.ctx, "plugins") })
+	_ = r.c.On("plugins.changed", func(json.RawMessage) { a.emit("plugins") })
 	a.mu.Lock()
 	a.conn, a.safe = r.c, r.c.Hello.SafeMode
 	a.mu.Unlock()
@@ -207,7 +237,7 @@ func (a *App) Install() (SetupStatus, error) {
 	if err := writeLauncher(a.p, mq); err != nil {
 		return a.Status(), fmt.Errorf("create launcher: %w", err)
 	}
-	runtime.EventsEmit(a.ctx, "status", a.Status())
+	a.emit("status", a.Status())
 	return a.Status(), nil
 }
 
@@ -262,10 +292,26 @@ type Plugin struct {
 	Problems       []string          `json:"problems"`
 	Dir            string            `json:"dir"`
 	Live           bool              `json:"live"` // from the running MagicQ
+	Repo           string            `json:"repo"` // GitHub owner/name it was installed from
+	Tag            string            `json:"tag"`
+	Verified       bool              `json:"verified"`
+	Update         string            `json:"update"`  // newer release tag, if any
+	Pending        string            `json:"pending"` // version staged for the next MagicQ start
+	HasPrev        bool              `json:"hasPrev"`
+	PrevVersion    string            `json:"prevVersion"`
 }
 
-// Plugins lists installed plugins: live from MagicQ, or from disk when it isn't running.
+// Plugins lists installed plugins (live from MagicQ, or from disk when it isn't running) with
+// their install source, update and rollback info.
 func (a *App) Plugins() ([]Plugin, error) {
+	ps, err := a.plugins()
+	if err != nil {
+		return nil, err
+	}
+	return a.annotate(ps), nil
+}
+
+func (a *App) plugins() ([]Plugin, error) {
 	if a.client() != nil {
 		var r struct{ Plugins []magicplug.PluginInfo }
 		if err := a.call("plugins.list", nil, &r); err == nil {
@@ -292,7 +338,7 @@ func (a *App) pluginsOnDisk() ([]Plugin, error) {
 	out := []Plugin{}
 	for _, e := range entries {
 		name := e.Name()
-		if !e.IsDir() || strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".prev") {
+		if !e.IsDir() || strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".prev") || strings.HasSuffix(name, ".swap") {
 			continue
 		}
 		dir := filepath.Join(a.p.plugins, name)
@@ -355,7 +401,7 @@ func (a *App) PluginAction(id, action string) error {
 	default:
 		return errors.New("MagicQ is not running: plugins start when you open MagicQ")
 	}
-	runtime.EventsEmit(a.ctx, "plugins")
+	a.emit("plugins")
 	return err
 }
 

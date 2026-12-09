@@ -102,7 +102,7 @@ function renderPlugins() {
   $("#plugins-note").textContent = live ? "Live from MagicQ." : "MagicQ is closed: enabled plugins start when it opens. You can still enable or disable them.";
   $("#btn-reload").disabled = $("#btn-stopall").disabled = !live;
   if (!plugins.length) {
-    $("#plugin-list").innerHTML = `<div class="empty">No plugins installed yet.<br>Installing from GitHub comes in the next version; for now copy a plugin folder into<br><code>${esc(status?.supportDir || "")}/plugins</code></div>`;
+    $("#plugin-list").innerHTML = `<div class="empty">No plugins installed yet.<br>Use <b>Install from GitHub…</b> with the repository of a plugin.</div>`;
     return;
   }
   $("#plugin-list").innerHTML = plugins.map((p) => {
@@ -111,10 +111,13 @@ function renderPlugins() {
     if (live && p.state === "running") acts.push(btn("restart", "Restart"), btn("stop", "Stop"));
     else if (live && p.enabled && p.state !== "incompatible") acts.push(btn("start", "Start"));
     acts.push(p.enabled ? btn("disable", "Disable") : btn("enable", "Enable", "primary"));
-    const links = `<div class="links"><a data-id="${esc(p.id)}" data-action="log">Log</a><a data-id="${esc(p.id)}" data-action="reveal">Show in Finder</a><span class="pid">${esc(p.id)}</span></div>`;
+    if (p.update) acts.unshift(btn("update", "Update…", "primary"));
+    const link = (action, label, cls = "") => `<a data-id="${esc(p.id)}" data-action="${action}" class="${cls}">${label}</a>`;
+    const links = `<div class="links">${link("log", "Log")}${link("reveal", "Show in Finder")}${p.repo ? link("repo", esc(p.repo)) : ""}${p.hasPrev ? link("rollback", "Roll back to " + esc(p.prevVersion || "previous")) : ""}${link("remove", "Remove…", "danger-link")}<span class="pid">${esc(p.id)}</span></div>`;
+    const extra = (p.update ? `<span class="badge">${esc(p.update)} available</span>` : "") + (p.pending ? `<span class="badge">${esc(p.pending)} installs at next MagicQ start</span>` : "");
     const perms = (p.permissions || []).map((x) => `<span class="chip ${x === "show.read" ? "" : "strong"}" title="${esc(x)}">${esc(PERM[x] || x)}</span>`).join("");
     return `<div class="plugin">
-      <div class="top"><span class="dot ${stateDot(p)}"></span><span class="name">${esc(p.name)}</span><span class="ver">${esc(p.version)}${p.author ? " · " + esc(p.author) : ""}</span><span class="state" title="${esc(p.status)}">${esc(p.state === "running" ? "running" : p.status)}</span></div>
+      <div class="top"><span class="dot ${stateDot(p)}"></span><span class="name">${esc(p.name)}</span><span class="ver">${esc(p.version)}${p.author ? " · " + esc(p.author) : ""}</span><span class="state" title="${esc(p.status)}">${esc(p.state === "running" ? "running" : p.status)}</span>${extra}</div>
       <div class="desc">${esc(p.description)}</div>
       <div class="chips">${perms}</div>
       ${(p.problems || []).map((x) => `<div class="problem">⚠ ${esc(x)}</div>`).join("")}
@@ -130,9 +133,113 @@ $("#plugin-list").onclick = async (e) => {
   const { id, action } = b.dataset;
   if (action === "log") { show("logs"); $("#log-source").value = id; startLog(true); return; }
   if (action === "reveal") return run(() => api().RevealPlugin(id));
+  const p = plugins.find((x) => x.id === id);
+  if (action === "repo") return run(() => api().OpenURL("https://github.com/" + p.repo));
+  if (action === "update") return openInstall(p.repo);
+  if (action === "rollback") {
+    if (await confirmDialog(`Roll back ${p.name}?`, `Goes back to version ${p.prevVersion || "(previous)"}. ${p.state === "running" ? "The plugin restarts; other plugins keep running. " : ""}You can switch back the same way.`, "Roll back"))
+      await run(() => api().RollbackPlugin(id), `${p.name} rolled back`);
+    return refreshPlugins();
+  }
+  if (action === "remove") {
+    const r = await confirmDialog(`Remove ${p.name}?`, "Stops the plugin and deletes it.", "Remove", "Also delete its settings");
+    if (r) await run(() => api().RemovePlugin(id, !r.checked), `${p.name} removed`);
+    return refreshPlugins();
+  }
   await run(() => api().PluginAction(id, action), `${action} ${id}`);
   refreshPlugins();
 };
+$("#btn-install-gh").onclick = () => openInstall("");
+$("#btn-updates").onclick = async () => {
+  const b = $("#btn-updates");
+  b.disabled = true;
+  try {
+    const ups = await api().CheckUpdates();
+    toast(ups.length ? `${ups.length} update${ups.length > 1 ? "s" : ""} available` : "All plugins are up to date");
+  } catch (e) { toast(String(e), true); }
+  b.disabled = false;
+  refreshPlugins();
+};
+
+// ---- install from GitHub ----
+let pending = null; // preview token waiting for OK
+function closeInstall() {
+  if (pending) api().CancelPrepared(pending);
+  pending = null;
+  $("#install").close();
+}
+$("#install").addEventListener("cancel", (e) => { e.preventDefault(); closeInstall(); });
+
+function openInstall(repo) {
+  const d = $("#install");
+  $("#install-body").innerHTML = `
+    <h2>Install a plugin from GitHub</h2>
+    <p class="note" style="margin:6px 0 0">The latest release of the repository is downloaded and checked. You see what it is and what it may do before anything is installed.</p>
+    <form class="field" id="gh-form"><input id="gh-repo" placeholder="owner/repository or GitHub link" spellcheck="false" autocomplete="off" value="${esc(repo)}"><button class="primary" id="gh-get">Get</button></form>
+    <div id="gh-out"></div>
+    <menu style="display:flex;justify-content:flex-end;padding:0;margin:14px 0 0"><button id="gh-close">Cancel</button></menu>`;
+  $("#gh-close").onclick = closeInstall;
+  $("#gh-form").onsubmit = (e) => { e.preventDefault(); prepare($("#gh-repo").value); };
+  if (!d.open) d.showModal();
+  if (repo) prepare(repo); else $("#gh-repo").focus();
+}
+
+async function prepare(repo) {
+  if (pending) { api().CancelPrepared(pending); pending = null; }
+  $("#gh-get").disabled = true;
+  $("#gh-out").innerHTML = `<div class="busy"><span class="spin"></span> Downloading the latest release…</div>`;
+  let pv;
+  try {
+    pv = await api().PreparePlugin(repo);
+  } catch (e) {
+    $("#gh-out").innerHTML = `<div class="alert bad">${esc(e)}</div>`;
+    $("#gh-get").disabled = false;
+    return;
+  }
+  $("#gh-get").disabled = false;
+  pending = pv.token;
+  const kb = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
+  const isUpdate = pv.installed !== "";
+  const perms = pv.permissions.map((x) => `<div class="${pv.newPermissions?.includes(x) ? "new" : ""}">${pv.newPermissions?.includes(x) ? "＋ " : "• "}${esc(PERM[x] || x)} <span class="pid">${esc(x)}</span></div>`).join("");
+  const warn = [];
+  if (!pv.apiOk) warn.push(`<div class="alert bad">This plugin needs a newer magicplug (plugin API ${pv.api}). Update the Manager first.</div>`);
+  if (pv.newPermissions?.length) warn.push(`<div class="alert">This version asks for more than the installed one: ${pv.newPermissions.map((x) => esc(PERM[x] || x)).join(", ")}.</div>`);
+  if (pv.installedFrom && pv.installedFrom !== pv.repo) warn.push(`<div class="alert">The installed “${esc(pv.id)}” came from ${esc(pv.installedFrom)}; this would replace it with the one from ${esc(pv.repo)}.</div>`);
+  if (pv.archived) warn.push(`<div class="alert">The repository is archived (no longer maintained).</div>`);
+  const actions = !pv.apiOk ? "" : isUpdate && pv.running
+    ? `<button id="gh-later">On next MagicQ start</button><button class="primary" id="gh-now">Update now</button>`
+    : `<button class="primary" id="gh-now">${isUpdate ? "Update" : "Install"}</button>`;
+  $("#install h2").textContent = isUpdate ? `Update ${pv.name}` : "Install a plugin from GitHub";
+  $("#gh-out").innerHTML = `
+    <div class="pv-head"><span class="name">${esc(pv.name)} <span class="ver">${esc(pv.version)}</span></span>${isUpdate ? `<span class="badge">installed: ${esc(pv.installed)}</span>` : ""}</div>
+    <div class="desc" style="margin-top:4px">${esc(pv.description || pv.repoDescription)}</div>
+    <div class="kv">
+      <span class="k">Repository</span><span class="v"><a class="ghlink" style="color:var(--blue);cursor:pointer">${esc(pv.repo)}</a>${pv.stars ? ` · ★ ${pv.stars}` : ""}${pv.license ? ` · ${esc(pv.license)}` : ""}</span>
+      <span class="k">Author</span><span class="v">${esc(pv.author || "—")}</span>
+      <span class="k">Release</span><span class="v">${esc(pv.tag)}${pv.published ? " · " + esc(pv.published) : ""}</span>
+      <span class="k">Download</span><span class="v">${esc(pv.asset)} · ${kb(pv.size)}</span>
+      <span class="k">Checksum</span><span class="v">${pv.verified ? `<span class="ok-text">✓ matches the release's SHA256SUMS</span>` : `<span class="warn-text">no checksum published</span>`}<br><code style="font-size:10.5px">${esc(pv.sha256)}</code></span>
+      <span class="k">Tested with</span><span class="v">${pv.magicq ? "MagicQ " + esc(pv.magicq) : "—"}</span>
+      <span class="k">May</span><span class="v"><div class="perm-list">${perms}</div></span>
+      ${pv.settings ? `<span class="k">Settings</span><span class="v">${pv.settings}</span>` : ""}
+    </div>
+    ${warn.join("")}
+    ${pv.releaseNotes ? `<div class="k note" style="margin:0 0 4px">Release notes</div><div class="notes">${esc(pv.releaseNotes)}</div>` : ""}
+    <p class="note" style="margin:12px 0 0">Plugins are programs that run on this Mac with your user's rights. Only install plugins from people you trust.</p>`;
+  $("#install menu").innerHTML = `<button id="gh-close">Cancel</button>${actions}`;
+  $("#gh-close").onclick = closeInstall;
+  $(".ghlink").onclick = () => api().OpenURL(pv.repoUrl || "https://github.com/" + pv.repo);
+  const go = async (when) => {
+    const token = pending;
+    pending = null;
+    $("#install").close();
+    await run(() => api().InstallPrepared(token, when), when === "later" ? `${pv.name} ${pv.version} installs at the next MagicQ start` : `${pv.name} ${pv.version} installed`);
+    refreshPlugins();
+  };
+  $("#gh-now") && ($("#gh-now").onclick = () => go("now"));
+  $("#gh-later") && ($("#gh-later").onclick = () => go("later"));
+}
+
 $("#btn-reload").onclick = () => run(() => api().ReloadPlugins(), "Plugins reloaded");
 $("#btn-stopall").onclick = async () => {
   if (await confirmDialog("Stop all plugins?", "Every plugin stops now. They start again with MagicQ or with Reload.", "Stop all")) run(() => api().StopAll(), "All plugins stopped");

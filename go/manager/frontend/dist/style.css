@@ -79,3 +79,21 @@ dialog::backdrop { background: #0009; }
 dialog p { color: var(--dim); line-height: 1.5; }
 dialog menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 16px 0 0; }
 .disclaimer { font-size: 10.5px; color: var(--off); padding: 0 8px; }
+
+dialog#install { width: 560px; max-height: 86vh; overflow: auto; }
+.field { display: flex; gap: 8px; margin: 10px 0; }
+.field input { flex: 1; background: #121316; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; font: inherit; user-select: text; -webkit-user-select: text; }
+.field input:focus { outline: none; border-color: var(--accent); }
+.busy { color: var(--dim); display: flex; gap: 8px; align-items: center; }
+.spin { width: 12px; height: 12px; border: 2px solid #444; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.pv-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.pv-head .name { font-size: 17px; font-weight: 650; }
+.kv { display: grid; grid-template-columns: 120px 1fr; gap: 5px 10px; margin: 12px 0; font-size: 12.5px; }
+.kv .k { color: var(--dim); } .kv .v { word-break: break-word; }
+.notes { background: #121316; border: 1px solid var(--line); border-radius: 6px; padding: 10px; max-height: 160px; overflow: auto; white-space: pre-wrap; font-size: 12px; color: #c4c7cc; user-select: text; -webkit-user-select: text; }
+.ok-text { color: var(--ok); } .warn-text { color: #ffd690; }
+.perm-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 0; }
+.perm-list .new { color: #ffd690; }
+.badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; background: #12324f; color: #9fd0ff; border: 1px solid #1f4f7a; }
+.links a.danger-link { color: #ff8a8a; }

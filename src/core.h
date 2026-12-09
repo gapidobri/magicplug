@@ -42,6 +42,7 @@ QJsonArray list();                                                   // see plug
 bool control(const QString &id, const QString &action, QString *err); // start | stop | restart
 void reload();                                                       // stop all, re-scan the folder, start enabled
 void stopAll();
+bool refresh(const QString &id, QString *err); // re-read one plugin folder: (re)start, or forget it if gone
 bool safeMode();
 
 // Who is connecting: a plugin we launched (the peer process or one of its ancestors is that

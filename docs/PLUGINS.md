@@ -61,4 +61,43 @@ without a restart. Invalid or missing stored values fall back to the default.
   start, with the method named in the reason.
 - **Safe start**: hold Shift while MagicQ opens (until its window appears), or set `MAGICPLUG_SAFE=1`: no plugin
   starts; "Reload Plugins" starts them.
-- Folders whose names start with `.` or end in `.prev` are ignored (Manager staging and rollback).
+- Folders whose names start with `.` or end in `.prev` are ignored (Manager staging and rollback). At start, a
+  staged update `plugins/.update-<id>` replaces `plugins/<id>`, which is kept as `plugins/<id>.prev`.
+
+## Publishing on GitHub
+The Manager installs plugins from a repository's **latest release**:
+- Release asset `<id>-<version>-darwin-universal.zip` (or `-darwin-arm64.zip`), holding `manifest.json` and the
+  executable, at the top or in one folder (`<id>/manifest.json`). Links and `..` paths are refused.
+- Optional `SHA256SUMS` asset (`<sha256>  <file name>` lines): the Manager checks the zip against it and shows
+  "matches the release's SHA256SUMS"; a mismatch stops the install.
+- Users see name, author, version, repository, license, release notes and the permissions before installing; an
+  update that asks for more permissions is marked.
+
+`tools/package-plugin.sh <plugin dir> [out]` builds a Go plugin as a universal binary and writes the zip and
+`SHA256SUMS`. A GitHub Actions workflow for a plugin repository (`.github/workflows/release.yml`), run when a `v*`
+tag is pushed:
+```yaml
+name: release
+on: { push: { tags: ["v*"] } }
+permissions: { contents: write }
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: stable }
+      - name: package
+        run: |
+          ID=$(jq -r '.id' manifest.json); VER=$(jq -r '.version' manifest.json); EXE=$(jq -r '.exec' manifest.json)
+          mkdir -p pkg/$ID dist
+          GOARCH=arm64 CGO_ENABLED=1 go build -trimpath -o arm64 .
+          GOARCH=amd64 CGO_ENABLED=1 go build -trimpath -o amd64 .
+          lipo -create -output pkg/$ID/$EXE arm64 amd64
+          cp manifest.json pkg/$ID/
+          (cd pkg && zip -qr ../dist/$ID-$VER-darwin-universal.zip $ID)
+          (cd dist && shasum -a 256 *.zip > SHA256SUMS)
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
+        env: { GH_TOKEN: "${{ github.token }}" }
+```
+Keep `version` in manifest.json in step with the tag.

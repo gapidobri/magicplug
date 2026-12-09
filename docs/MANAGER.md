@@ -118,8 +118,17 @@ Open MagicQ Plugin Manager…
 serves the UI with live Go bindings at http://localhost:34115. The frontend is plain HTML/CSS/JS in
 `go/manager/frontend/dist` (no npm build).
 
+Install details: downloads go to `plugins/.staging-*` (removed on cancel and at Manager start); the preview is
+built from the downloaded manifest. "Update now" stops only that plugin, swaps folders (`<id>` → `<id>.prev`) and
+calls `plugins.refresh`; "On next MagicQ start" stages `plugins/.update-<id>`, which the core applies before loading
+plugins. Rollback swaps `<id>` and `<id>.prev`. `state.json` records repo, tag, version, asset, SHA-256 and
+whether it was verified. `MAGICPLUG_GITHUB_API` points the Manager at another API (tests); `GITHUB_TOKEN` raises
+GitHub's rate limit.
+
 ## Open questions
 - Apple Developer ID for signing and notarising the Manager (otherwise Gatekeeper warns on first open).
+- The Go client (`go/magicplug`) has the module path `magicplug`, so other repositories can't import it yet. Publish
+  it under a real module path (e.g. `github.com/<owner>/magicplug/go`) before third-party Go plugins.
 - Updating the Manager itself: check magicplug's own GitHub releases and replace the app (Wails has no Sparkle).
 
 ## Milestones
@@ -127,7 +136,7 @@ serves the UI with live Go bindings at http://localhost:34115. The frontend is p
    `settings.get` + `settings.changed`, `state.json`, crash marker, safe start, Stop all, manager client.
 2. **Manager skeleton** (Wails, done except the Dock entry): setup wizard (install / repair / uninstall, launcher, Dock), plugin list with
    status, start/stop/enable, log viewer.
-3. **GitHub**: install from repo, checksum, updates (staged), rollback, remove.
+3. **GitHub** (done; auto-update not yet): install from repo, checksum, updates (staged), rollback, remove.
 4. **Settings UI** from the manifest; apcmini switched to settings.
 5. **In-MagicQ menu** rework + "Open Manager".
 6. **Packaging**: universal build, signing/notarisation, DMG, Manager self-update, plugin template repo, dev mode.

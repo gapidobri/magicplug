@@ -259,9 +259,28 @@ void unloadAll()
 
 void watchSettings();
 
+// Updates the Manager staged for "next MagicQ start": plugins/.update-<id> replaces plugins/<id>,
+// which is kept as plugins/<id>.prev (rollback).
+void applyStagedUpdates()
+{
+    const auto staged = QDir(pluginsDir()).entryInfoList({QStringLiteral(".update-*")}, QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot);
+    for (const QFileInfo &d : staged) {
+        const QString id = d.fileName().mid(8);
+        if (!validId(id)) continue;
+        const QString cur = pluginsDir() + QLatin1Char('/') + id, prev = cur + QStringLiteral(".prev");
+        if (QFileInfo::exists(cur)) {
+            QDir(prev).removeRecursively();
+            if (!QDir().rename(cur, prev)) { log(QStringLiteral("plugins: cannot move %1 aside, update not applied").arg(id)); continue; }
+        }
+        if (QDir().rename(d.absoluteFilePath(), cur)) log(QStringLiteral("plugins: applied staged update of %1").arg(id));
+        else log(QStringLiteral("plugins: cannot apply staged update of %1").arg(id));
+    }
+}
+
 void scan()
 {
     QDir().mkpath(pluginsDir());
+    applyStagedUpdates();
     const auto dirs = QDir(pluginsDir()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
     for (const QFileInfo &d : dirs) {
         if (d.fileName().endsWith(QLatin1String(".prev")) || d.fileName().startsWith(QLatin1Char('.'))) continue; // Manager rollback / staging
@@ -523,6 +542,34 @@ void reload()
     g_safe = false;
     unloadAll();
     scan();
+}
+
+bool refresh(const QString &id, QString *err)
+{
+    if (!validId(id)) { *err = QStringLiteral("invalid plugin id"); return false; }
+    if (Plugin *old = find(id)) {
+        stop(old);
+        g_plugins.removeOne(old);
+        old->restartTimer->deleteLater();
+        delete old;
+    }
+    const QString dir = pluginsDir() + QLatin1Char('/') + id;
+    if (QFileInfo::exists(dir)) {
+        Plugin *m = loadManifest(dir, err);
+        if (!m) { changed(); return false; }
+        for (const QString &pr : std::as_const(m->problems)) log(QStringLiteral("plugins: %1: %2").arg(m->id, pr));
+        m->lastSettings = settings(m->id);
+        g_plugins << m;
+        std::sort(g_plugins.begin(), g_plugins.end(), [](const Plugin *a, const Plugin *b) { return a->id < b->id; });
+        if (g_safe) m->lastExit = QStringLiteral("not started (safe start)");
+        else if (enabled(m) && compatible(m)) launch(m);
+        log(QStringLiteral("plugins: refreshed %1 %2").arg(m->id, m->version));
+    } else {
+        log(QStringLiteral("plugins: %1 removed").arg(id));
+    }
+    watchSettings();
+    changed();
+    return true;
 }
 
 void stopAll()
