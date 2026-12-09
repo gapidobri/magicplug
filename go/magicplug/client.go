@@ -143,11 +143,36 @@ func (c *Client) Command(cmd string) error { return c.Call("command", map[string
 // ClearProgrammer clears MagicQ's programmer (undoable, like the CLEAR key).
 func (c *Client) ClearProgrammer() error { return c.Call("programmer.clear", nil, nil) }
 
-// PatchedHeads returns the head numbers (as shown in Patch) that exist in the loaded show.
-func (c *Client) PatchedHeads() ([]int, error) {
-	var r struct{ Heads []int }
+// Head is a patched head.
+type Head struct {
+	Number      int    `json:"number"`      // head number as shown in Patch
+	Name        string `json:"name"`        // e.g. "Arri"
+	Personality string `json:"personality"` // e.g. "Delight_SBW400CMY_23ch"
+	Channels    int    `json:"channels"`
+}
+
+// Heads returns all heads patched in the loaded show, ascending by number.
+func (c *Client) Heads() ([]Head, error) {
+	var r struct{ Heads []Head }
 	err := c.Call("patch.heads", nil, &r)
 	return r.Heads, err
+}
+
+// Selection returns the selected head numbers, in selection order.
+func (c *Client) Selection() ([]int, error) {
+	var r struct{ Heads []int }
+	err := c.Call("selection.get", nil, &r)
+	return r.Heads, err
+}
+
+// OnSelectionChanged calls fn with the new selection whenever it changes in MagicQ.
+func (c *Client) OnSelectionChanged(fn func(heads []int)) error {
+	return c.On("selection.changed", func(raw json.RawMessage) {
+		var d struct{ Heads []int }
+		if json.Unmarshal(raw, &d) == nil {
+			fn(d.Heads)
+		}
+	})
 }
 
 // SelectHeads adds heads from..to (inclusive) to the selection. Returns how many exist.
@@ -182,13 +207,27 @@ func (c *Client) SetIntensityFade(percent, fadeSec float64) error {
 	return c.Call("programmer.intensity", map[string]any{"level": percent, "fade": fadeSec}, nil)
 }
 
-// SetAttribute sets raw attribute attr (0..63) to value (0..255) on the selected heads.
-func (c *Client) SetAttribute(attr, value int) error {
+// Attribute is a MagicQ attribute: its documented name and number.
+type Attribute struct {
+	Name string `json:"name"`
+	Num  int    `json:"num"`
+}
+
+// Attributes lists the attribute names MagicQ documents (Intensity, Pan, Tilt, Cyan, Gobo1, …).
+func (c *Client) Attributes() ([]Attribute, error) {
+	var r struct{ Attributes []Attribute }
+	err := c.Call("attributes.list", nil, &r)
+	return r.Attributes, err
+}
+
+// SetAttribute sets attribute attr to value (0..255) on the selected heads.
+// attr is a name ("pan", "tilt", "gobo1", "col mix", …) or a number (0..63).
+func (c *Client) SetAttribute(attr any, value int) error {
 	return c.Call("programmer.attribute", map[string]any{"attr": attr, "value": value}, nil)
 }
 
 // SetAttributeFade is SetAttribute with an explicit fade time in seconds.
-func (c *Client) SetAttributeFade(attr, value int, fadeSec float64) error {
+func (c *Client) SetAttributeFade(attr any, value int, fadeSec float64) error {
 	return c.Call("programmer.attribute", map[string]any{"attr": attr, "value": value, "fade": fadeSec}, nil)
 }
 

@@ -20,12 +20,14 @@ event     {"event": "<name>", "data": {…}}
 | `ping` | none | `{pong:true}` |
 | `log` | `msg` | writes `[plugin] msg` to magicplug.log |
 | `programmer.clear` | none | clears the programmer (undoable, same internals as CLEAR / `9H`) |
-| `patch.heads` | none | `{heads: [101, 102, …]}`: head numbers (as in Patch) that exist in the loaded show |
+| `patch.heads` | none | `{heads: [{number, name, personality, channels}, …]}`: all patched heads, by head number (as in Patch) |
+| `selection.get` | none | `{heads: [101, 103, …]}`: selected head numbers in selection order |
 | `selection.add` / `selection.remove` | `from`, `to` (head numbers as in Patch, inclusive, ≤4096 per call) | `{matched}`: how many of those heads exist (same internals as `1H`/`2H`) |
 | `selection.clear` | none | deselect all (`3H`) |
 | `selection.group` | `group` (1..5000) | select group (`4H`) |
 | `programmer.intensity` | `level` (0..100 %, whole percent), `fade` (s, optional) | intensity of selected heads (`5H`), via MagicQ's percent table |
-| `programmer.attribute` | `attr` (0..63), `value` (0..255), `fade` (s, optional) | raw attribute of selected heads (`6H`). Attribute numbers as in MagicQ's Remote Protocol docs |
+| `programmer.attribute` | `attr` (name like `"pan"`, `"gobo1"`, `"col mix"`, or number 0..63), `value` (0..255), `fade` (s, optional) | attribute of selected heads (`6H`) |
+| `attributes.list` | none | `{attributes: [{name, num}, …]}`: the 50 attribute numbers documented in the MagicQ manual |
 | `command` | `cmd` (ChamSys Remote Protocol, ≤900 chars) | error 11 if MagicQ's remote protocol is disabled (MagicQ PC without Wing). `90–94H` and `≥200H` refused (13) |
 | `subscribe` / `unsubscribe` | `events` (string[]) | `{events: [current subscriptions]}` |
 | `menu.add` | `id`, `title` | adds an item to the magicplug menu (replaces same id). Removed on disconnect |
@@ -46,3 +48,13 @@ Rate limit for every method that changes MagicQ (`command`, `programmer.*`, `sel
 
 ## Clients
 Go: `go/magicplug` (see `go/plugins/clearbutton`). Manual testing: `nc -U ~/Library/Application\ Support/magicplug/magicplug.sock`.
+
+### Event `selection.changed`
+`{"event":"selection.changed","data":{"heads":[101,103]}}`: sent when the selection changes, whether from
+MagicQ's UI or a plugin. It is checked every 250 ms, and only while at least one plugin is subscribed.
+The first poll after subscribing only records a baseline, so call `selection.get` for the current state.
+
+### Debug: `debug.read`
+Only when MagicQ was started with `MAGICPLUG_DEBUG=1` (for example `MAGICPLUG_DEBUG=1 tools/run-magicq.sh`).
+`{base:"0x…" (unslid address), deref, offset, len ≤ 65536}` → `{hex}`. Read-only, and safe on bad addresses.
+Otherwise it fails with error 13.

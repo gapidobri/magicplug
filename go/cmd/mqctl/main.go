@@ -1,12 +1,15 @@
 // mqctl: command-line client for magicplug (handy for testing the API).
 //
-//	mqctl heads            list head numbers in the show
+//	mqctl heads            list heads (number, name, personality, channels)
+//	mqctl sel              print the current selection
+//	mqctl watch            print the selection whenever it changes
 //	mqctl select 1 4       select heads 1..4 (head numbers as in Patch)
 //	mqctl deselect 2       deselect head 2
 //	mqctl group 3          select group 3
 //	mqctl none             clear selection
 //	mqctl int 50 [fade]    intensity 50% of selected heads (optional fade seconds)
-//	mqctl attr 3 128 [fade] raw attribute 3 = 128 on selected heads
+//	mqctl attrs            list attribute names
+//	mqctl attr pan 128 [fade] attribute (name or number) = value on selected heads
 //	mqctl clear            clear programmer
 //	mqctl cmd 1A           ChamSys Remote Protocol command (needs MagicQ's remote protocol)
 package main
@@ -61,9 +64,21 @@ func main() {
 			}
 		}
 	case "heads":
+		var hs []magicplug.Head
+		if hs, err = c.Heads(); err == nil {
+			for _, h := range hs {
+				fmt.Printf("%5d  %-16s %-32s %3d ch\n", h.Number, h.Name, h.Personality, h.Channels)
+			}
+		}
+	case "sel":
 		var hs []int
-		if hs, err = c.PatchedHeads(); err == nil {
+		if hs, err = c.Selection(); err == nil {
 			fmt.Println(hs)
+		}
+	case "watch":
+		if err = c.OnSelectionChanged(func(hs []int) { fmt.Println("selection:", hs) }); err == nil {
+			fmt.Println("watching selection (Ctrl+C to stop)")
+			err = c.Wait()
 		}
 	case "group":
 		err = c.SelectGroup(int(num(a, 1, 0)))
@@ -76,10 +91,25 @@ func main() {
 			err = c.SetIntensity(num(a, 1, 0))
 		}
 	case "attr":
+		if len(a) < 3 {
+			err = fmt.Errorf("usage: mqctl attr <name|number> <value> [fade]")
+			break
+		}
+		var attr any = a[1]
+		if n, perr := strconv.Atoi(a[1]); perr == nil {
+			attr = n
+		}
 		if len(a) > 3 {
-			err = c.SetAttributeFade(int(num(a, 1, 0)), int(num(a, 2, 0)), num(a, 3, 0))
+			err = c.SetAttributeFade(attr, int(num(a, 2, 0)), num(a, 3, 0))
 		} else {
-			err = c.SetAttribute(int(num(a, 1, 0)), int(num(a, 2, 0)))
+			err = c.SetAttribute(attr, int(num(a, 2, 0)))
+		}
+	case "attrs":
+		var as []magicplug.Attribute
+		if as, err = c.Attributes(); err == nil {
+			for _, at := range as {
+				fmt.Printf("%3d  %s\n", at.Num, at.Name)
+			}
 		}
 	case "clear":
 		err = c.ClearProgrammer()

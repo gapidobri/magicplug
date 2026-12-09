@@ -35,7 +35,19 @@ bool setIntensity(double percent, double fadeSec = -1);
 // Raw attribute (0..63) value (0..255) of the selected heads, like 6H.
 bool setAttribute(int attr, int value, double fadeSec = -1);
 
-// Head numbers (as shown in Patch) that exist in the loaded show, ascending.
-QList<int> patchedHeads();
+// ---- show state (read-only, GUI thread) ----
+struct HeadInfo {
+    int number = 0;      // head number as shown in Patch
+    QString name;        // head name, e.g. "Arri"
+    QString personality; // personality file, e.g. "Delight_SBW400CMY_23ch"
+    int channels = 0;
+};
+QList<HeadInfo> heads();        // all patched heads, ascending by number
+QList<int> patchedHeads();      // just the numbers
+// Selected heads in selection order (each head once). *ok=false if unreadable.
+QList<int> selectedHeads(bool *ok = nullptr);
+
+// DEBUG ONLY: only works when MagicQ runs with MAGICPLUG_DEBUG=1.
+QByteArray debugRead(uint64_t base, bool deref, qint64 offset, int len, QString *err);
 
 } // namespace magicplug::native

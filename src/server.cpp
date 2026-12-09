@@ -16,12 +16,14 @@
 #include <QMenu>
 #include <QPointer>
 #include <QSet>
+#include <QTimer>
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <unistd.h>
 
 namespace magicplug::server {
 namespace {
+void pollSelection();
 
 constexpr int kApiVersion = 1;
 constexpr qsizetype kMaxLine = 64 * 1024;          // bytes per request line
@@ -44,6 +46,76 @@ struct Client {
     double tokens = kActionBurst;
     QElapsedTimer refill;
 };
+
+// Attribute numbers from the MagicQ manual ("ChamSys Remote Protocol" → "Attribute Numbers").
+// 24 and 25 are undocumented; they are still accepted as plain numbers.
+struct AttrName { const char *name; int num; };
+const AttrName kAttributes[] = {
+    {"Intensity", 0},
+    {"Intensity Mode", 1},
+    {"Shutter", 2},
+    {"Iris", 3},
+    {"Pan", 4},
+    {"Tilt", 5},
+    {"Col1", 6},
+    {"Col2", 7},
+    {"Gobo1", 8},
+    {"Gobo2", 9},
+    {"Rotate1", 10},
+    {"Rotate2", 11},
+    {"Focus", 12},
+    {"Zoom", 13},
+    {"FX1", 14},
+    {"FX2", 15},
+    {"Cyan", 16},
+    {"Magenta", 17},
+    {"Yellow", 18},
+    {"Col mix", 19},
+    {"Cont1", 20},
+    {"Cont2", 21},
+    {"Macro1", 22},
+    {"Macro2", 23},
+    {"Col3", 26},
+    {"Col4", 27},
+    {"Gobo3", 28},
+    {"Gobo4", 29},
+    {"Rotate3", 30},
+    {"Rotate4", 31},
+    {"Frost1", 32},
+    {"Frost2", 33},
+    {"FX3", 34},
+    {"FX4", 35},
+    {"FX5", 36},
+    {"FX6", 37},
+    {"FX7", 38},
+    {"FX8", 39},
+    {"Cont3", 40},
+    {"Cont4", 41},
+    {"Cont5", 42},
+    {"Cont6", 43},
+    {"Cont7", 44},
+    {"Cont8", 45},
+    {"Pos1", 46},
+    {"Pos2", 47},
+    {"Pos3", 48},
+    {"Pos4", 49},
+    {"Pos5", 50},
+    {"Pos6", 51},
+};
+
+// "pan", "Col mix", "colmix", "col_mix" and "19" all resolve; -1 if unknown.
+int attributeNumber(const QJsonValue &v)
+{
+    if (v.isDouble()) return v.toInt(-1);
+    auto norm = [](QString s) { return s.remove(QLatin1Char(' ')).remove(QLatin1Char('_')).remove(QLatin1Char('-')).toLower(); };
+    const QString want = norm(v.toString());
+    bool isNum = false;
+    const int n = want.toInt(&isNum);
+    if (isNum) return n;
+    for (const AttrName &a : kAttributes)
+        if (norm(QString::fromLatin1(a.name)) == want) return a.num;
+    return -1;
+}
 
 QLocalServer *g_server = nullptr;
 QList<Client *> g_clients;
@@ -139,7 +211,7 @@ void handle(Client *c, const QByteArray &line)
                                                    QStringLiteral("programmer.intensity"), QStringLiteral("programmer.attribute"),
                                                    QStringLiteral("selection.add"), QStringLiteral("selection.remove"),
                                                    QStringLiteral("selection.clear"), QStringLiteral("selection.group"),
-                                                   QStringLiteral("patch.heads"),
+                                                   QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"),
                                                    QStringLiteral("subscribe"), QStringLiteral("unsubscribe"),
                                                    QStringLiteral("menu.add"), QStringLiteral("menu.remove"),
                                                    QStringLiteral("log"), QStringLiteral("ping")}},
@@ -178,10 +250,35 @@ void handle(Client *c, const QByteArray &line)
         return reply(c, id, QJsonObject{});
     }
 
+    if (method == QLatin1String("debug.read")) { // MAGICPLUG_DEBUG=1 only
+        QString err;
+        const QByteArray b = native::debugRead(p.value(QStringLiteral("base")).toString().toULongLong(nullptr, 0),
+                                               p.value(QStringLiteral("deref")).toBool(),
+                                               p.value(QStringLiteral("offset")).toInteger(0),
+                                               p.value(QStringLiteral("len")).toInt(16), &err);
+        if (!err.isEmpty()) return fail(c, id, NotPermitted, err);
+        return reply(c, id, QJsonObject{{QStringLiteral("hex"), QString::fromLatin1(b.toHex())}});
+    }
+    if (method == QLatin1String("attributes.list")) {
+        QJsonArray list;
+        for (const AttrName &a : kAttributes)
+            list << QJsonObject{{QStringLiteral("name"), QString::fromLatin1(a.name)}, {QStringLiteral("num"), a.num}};
+        return reply(c, id, QJsonObject{{QStringLiteral("attributes"), list}});
+    }
     if (method == QLatin1String("patch.heads")) {
-        QJsonArray heads;
-        for (int h : native::patchedHeads()) heads << h;
-        return reply(c, id, QJsonObject{{QStringLiteral("heads"), heads}});
+        QJsonArray list;
+        for (const native::HeadInfo &h : native::heads())
+            list << QJsonObject{{QStringLiteral("number"), h.number}, {QStringLiteral("name"), h.name},
+                                {QStringLiteral("personality"), h.personality}, {QStringLiteral("channels"), h.channels}};
+        return reply(c, id, QJsonObject{{QStringLiteral("heads"), list}});
+    }
+    if (method == QLatin1String("selection.get")) {
+        bool ok = false;
+        const QList<int> sel = native::selectedHeads(&ok);
+        if (!ok) return fail(c, id, Unavailable, native::status());
+        QJsonArray a;
+        for (int h : sel) a << h;
+        return reply(c, id, QJsonObject{{QStringLiteral("heads"), a}});
     }
 
     // ---- selection ----
@@ -221,10 +318,10 @@ void handle(Client *c, const QByteArray &line)
             if (!takeToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many actions per second"));
             ok = native::setIntensity(lv.toDouble(), fade);
         } else {
-            const int attr = p.value(QStringLiteral("attr")).toInt(-1);
+            const int attr = attributeNumber(p.value(QStringLiteral("attr")));
             const int value = p.value(QStringLiteral("value")).toInt(-1);
             if (attr < 0 || attr > 63 || value < 0 || value > 255)
-                return fail(c, id, InvalidParams, QStringLiteral("attr: 0..63, value: 0..255"));
+                return fail(c, id, InvalidParams, QStringLiteral("attr: name (see attributes.list) or 0..63; value: 0..255"));
             if (!takeToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many actions per second"));
             ok = native::setAttribute(attr, value, fade);
         }
@@ -332,6 +429,32 @@ void start()
     }
     QObject::connect(g_server, &QLocalServer::newConnection, g_server, onConnection);
     log(QStringLiteral("server: listening on %1").arg(path));
+    auto poll = new QTimer(g_server);
+    QObject::connect(poll, &QTimer::timeout, g_server, pollSelection);
+    poll->start(250);
+}
+
+namespace {
+// Polls the selection (cheap linked-list walk) while anyone is subscribed to selection.changed.
+void pollSelection()
+{
+    static QList<int> last;
+    static bool haveLast = false;
+    const QString ev = QStringLiteral("selection.changed");
+    bool wanted = false;
+    for (Client *c : std::as_const(g_clients)) wanted |= c->subs.contains(ev);
+    if (!wanted) { haveLast = false; return; }
+    bool ok = false;
+    const QList<int> sel = native::selectedHeads(&ok);
+    if (!ok || (haveLast && sel == last)) return;
+    const bool first = !haveLast;
+    last = sel;
+    haveLast = true;
+    if (first) return; // baseline only; subscribers can call selection.get for the current state
+    QJsonArray a;
+    for (int h : sel) a << h;
+    emitEvent(ev, QJsonObject{{QStringLiteral("heads"), a}});
+}
 }
 
 void emitEvent(const QString &name, const QJsonObject &data)

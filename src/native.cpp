@@ -7,11 +7,14 @@
 #include "core.h"
 
 #include <QCoreApplication>
+#include <QSet>
 #include <QThread>
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <cstring>
 #include <mach-o/dyld.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
 
 namespace magicplug::native {
 namespace {
@@ -276,21 +279,115 @@ bool setAttribute(int attr, int value, double fadeSec)
     log(QStringLiteral("attribute %1 = %2").arg(attr).arg(value));
     return true;
 }
-// Head numbers (as shown in Patch) that exist in the current show: the keys of the
-// head-number -> head-index table that select_head() looks up (0x101d318f0, bound 0x1023cfcbc).
+// ---- reading show state -------------------------------------------------------------
+// Data layout (1.9.9.1 arm64, see re/NOTES.md "Head records"):
+//   0x101c30d48  heads: record array, 0xf8 bytes each, index 1..count
+//   0x1023cfcbc  count: capacity of that array
+//   0x101d318f0  map:   uint32[0x32002], Patch head number -> record index (0 = none)
+//   0x101c30d68  first selected record (linked list, next at +0x10), one record per element
+//   record +0x18 type*, +0x30 head number, +0xd8 name (char[32])
+//   type   +0x10 channel count (u16), +0x3ea personality name
+namespace {
+constexpr uint64_t kHeadsPtr = 0x101c30d48, kHeadCount = 0x1023cfcbc, kHeadMapPtr = 0x101d318f0,
+                   kSelFirst = 0x101c30d68;
+constexpr uint64_t kRecSize = 0xf8;
+
+// Reads that fail cleanly instead of crashing MagicQ if a pointer is stale.
+bool safeRead(uint64_t addr, void *out, size_t n)
+{
+    mach_vm_size_t got = 0;
+    return addr && mach_vm_read_overwrite(mach_task_self(), addr, n, mach_vm_address_t(out), &got) == KERN_SUCCESS
+           && got == n;
+}
+template <typename T> bool rd(uint64_t addr, T *out) { return safeRead(addr, out, sizeof(T)); }
+
+QString cstr(uint64_t addr, int max)
+{
+    QByteArray b(max, 0);
+    if (!safeRead(addr, b.data(), size_t(max))) return {};
+    return QString::fromUtf8(b.constData(), qstrnlen(b.constData(), size_t(max))).trimmed();
+}
+
+struct Tables { uint64_t heads = 0; uint32_t count = 0; uint64_t map = 0; };
+bool tables(Tables *t)
+{
+    if (!init() || !g_selectHead.fn) return false; // only on the verified build
+    return rd(kHeadsPtr + g_slide, &t->heads) && rd(kHeadCount + g_slide, &t->count)
+           && rd(kHeadMapPtr + g_slide, &t->map) && t->heads && t->map && t->count && t->count <= 0x40000;
+}
+}
+
+QList<HeadInfo> heads()
+{
+    QList<HeadInfo> out;
+    Tables t;
+    if (!tables(&t) || !onGuiThread("heads")) return out;
+    for (uint32_t k = 1; k <= 0x32001; ++k) {
+        uint32_t idx = 0;
+        if (!rd(t.map + uint64_t(k) * 4, &idx)) break;
+        if (idx == 0 || idx > t.count) continue;
+        const uint64_t rec = t.heads + idx * kRecSize;
+        HeadInfo h;
+        h.number = int(k);
+        h.name = cstr(rec + 0xd8, 32);
+        uint64_t type = 0;
+        uint16_t ch = 0;
+        if (rd(rec + 0x18, &type) && type) {
+            h.personality = cstr(type + 0x3ea, 64);
+            if (rd(type + 0x10, &ch)) h.channels = ch;
+        }
+        out << h;
+    }
+    return out;
+}
+
 QList<int> patchedHeads()
 {
     QList<int> out;
-    if (!init() || !g_selectHead.fn) return out; // same build as the verified bindings
-    auto map = *reinterpret_cast<uint32_t *const *>(0x101d318f0 + g_slide);
-    const uint32_t count = *reinterpret_cast<const uint32_t *>(0x1023cfcbc + g_slide);
-    if (!map) return out;
-    for (uint32_t k = 1; k <= 0x32001; ++k)
-        if (const uint32_t idx = map[k]; idx != 0 && idx - 1 < count) out << int(k);
+    for (const HeadInfo &h : heads()) out << h.number;
     return out;
 }
+
+QList<int> selectedHeads(bool *ok)
+{
+    QList<int> out;
+    if (ok) *ok = false;
+    Tables t;
+    if (!tables(&t) || !onGuiThread("selectedHeads")) return out;
+    const uint64_t lo = t.heads + kRecSize, hi = t.heads + (uint64_t(t.count) + 1) * kRecSize;
+    uint64_t node = 0;
+    if (!rd(kSelFirst + g_slide, &node)) return out;
+    QSet<int> seen;
+    for (uint32_t steps = 0; node; ++steps) {
+        // Must be a record inside the array, and the walk must terminate.
+        if (node < lo || node >= hi || (node - t.heads) % kRecSize || steps > t.count) return {};
+        uint32_t number = 0;
+        if (!rd(node + 0x30, &number) || !rd(node + 0x10, &node)) return {};
+        if (!seen.contains(int(number))) { seen.insert(int(number)); out << int(number); }
+    }
+    if (ok) *ok = true;
+    return out;
+}
+
+// DEBUG ONLY (MAGICPLUG_DEBUG=1): safe read of MagicQ memory for reverse engineering.
+// base = unslid static address; deref = read the pointer stored there first; then + offset.
+QByteArray debugRead(uint64_t base, bool deref, qint64 offset, int len, QString *err)
+{
+    if (qEnvironmentVariableIntValue("MAGICPLUG_DEBUG") != 1) { *err = QStringLiteral("debug disabled"); return {}; }
+    if (!init()) { *err = g_status; return {}; }
+    if (len <= 0 || len > 65536) { *err = QStringLiteral("len 1..65536"); return {}; }
+    uint64_t addr = base + uint64_t(g_slide);
+    if (deref && !rd(addr, &addr)) { *err = QStringLiteral("cannot read pointer"); return {}; }
+    addr += uint64_t(offset);
+    QByteArray buf(len, 0);
+    if (!safeRead(addr, buf.data(), size_t(len))) { *err = QStringLiteral("unreadable 0x%1").arg(addr, 0, 16); return {}; }
+    return buf;
+}
 #else
+QByteArray debugRead(uint64_t, bool, qint64, int, QString *err) { *err = QStringLiteral("unsupported"); return {}; }
+QList<HeadInfo> heads() { return {}; }
 QList<int> patchedHeads() { return {}; }
+QList<int> selectedHeads(bool *ok) { if (ok) *ok = false; return {}; }
 int selectHeads(int, int, bool) { return -1; }
 bool deselectAll() { return false; }
 bool selectGroup(int) { return false; }
