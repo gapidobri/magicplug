@@ -7,6 +7,8 @@
 //	mqctl cueset 3 50 1 intensity 200 [fine]   set a value in a recorded cue (no programmer)
 //	mqctl newcue [name]    create an empty cue in the cue store (prints its Q)
 //	mqctl addcue 3 19 [cue]  put cue store cue Q19 on playback 3 (as cue id, or the next one)
+//	mqctl rmcue 3 60       remove cue 60 from playback 3 (the cue stays in the cue store)
+//	mqctl delcue 19        delete cue store cue Q19 (refused while a stack uses it)
 //	mqctl watch            print the selection whenever it changes
 //	mqctl pb               playback states
 //	mqctl cues             print every cue Go / release live
@@ -119,6 +121,13 @@ func main() {
 		if id, err = c.AddToStack(int(num(a, 1, 0)), int(num(a, 2, 0)), num(a, 3, 0)); err == nil {
 			fmt.Println("added as cue", id)
 		}
+	case "rmcue":
+		var q int
+		if q, err = c.RemoveFromStack(int(num(a, 1, 0)), num(a, 2, 0)); err == nil {
+			fmt.Printf("removed; the cue is still in the cue store as Q%d\n", q)
+		}
+	case "delcue":
+		err = c.DeleteCue(int(num(a, 1, 0)))
 	case "cueset":
 		if len(a) < 6 {
 			err = fmt.Errorf("usage: mqctl cueset <pb> <cue> <head> <attr> <value> [fine]")

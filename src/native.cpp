@@ -160,12 +160,26 @@ Binding g_cueSummary{"cue_summary", 0x10028ac38, "202200b4ffc301d1fc6f01a9fa6702
 // (creates the stack if needed); cue id from the command line (empty = next), via FUN_1001a73f8.
 Binding g_pbAddCue{"pb_add_cue", 0x1001a7c8c, "3f240371a804005468d000f008210591085962f8280400b4fa67bba9f85f01a9"};
 
+// Removing a step, as the Cue Stack window does after "Remove Cue id … Are you sure?" (FUN_100537de8):
+// pb_remove_step(stack, idx, 1) -> stack+0x234 (current) reset if out of range -> pb_fix_cue_index()
+// -> stack+0x228 |= 8 -> stack_changed(stack) -> cues_refresh(). The cue stays in the cue store.
+Binding g_pbRemoveStep{"pb_remove_step", 0x1001a943c, "e01a00b4fa67bba9f85f01a9f65702a9f44f03a9fd7b04a9fd030191f50301aa"};
+Binding g_pbFixCueIndex{"pb_fix_cue_index", 0x1006e8bdc, "080080d2a99900f029c135918a9900b04a61319104000014080500911f2903f1"};
+Binding g_stackChanged{"stack_changed", 0x10024195c,
+    "600600b4f657bda9f44f01a9fd7b02a9fd830091f30300aad4d700f0948a18918802407968000034210080520a000014684a40b9080500110900801268260929"};
+// int cue_delete(uint Q, int force): force 0 refuses if a stack step or FX uses the cue ("Cue used in stack %i");
+// then network sync, free, store slot = 0.
+Binding g_cueDelete{"cue_delete", 0x10028b5d0, "f657bda9f44f01a9fd7b02a9fd830091f30300aae0feff976001003455c900f0"};
+// void cues_recount(): recount how many steps use each cue (cue+0x90).
+Binding g_cuesRecount{"cues_recount", 0x10028fd3c, "28c900f008210591092100910ae28452030000144a0500f1a00000542b8540f8"};
+
 Binding *const kBindings[] = {&g_remoteExecLocal, &g_clearProgrammer, &g_resetProgCache, &g_selectHead,
                               &g_deselectHead, &g_deselectAll, &g_selectGroup, &g_markWindowsDirty,
                               &g_timingInit, &g_setAttr, &g_pbActivate, &g_pbGo, &g_pbRelease,
                               &g_pbSetLevel, &g_pbFaderFeedback, &g_pbGoToCue, &g_panelSetFader, &g_panelFaderInput,
                               &g_pbRecord, &g_cueSetChannel, &g_cuesRefresh, &g_cueChanged, &g_userMayEdit,
-                              &g_freeQ, &g_cueAlloc, &g_cueSummary, &g_pbAddCue};
+                              &g_freeQ, &g_cueAlloc, &g_cueSummary, &g_pbAddCue,
+                              &g_pbRemoveStep, &g_pbFixCueIndex, &g_stackChanged, &g_cueDelete, &g_cuesRecount};
 
 // percent (0..100) -> intensity value, MagicQ's own table (used by 5H)
 constexpr uint64_t kPercentTable = 0x101e28989;
@@ -883,7 +897,64 @@ PbResult attachCue(int pb1, int q, double cueId)
     const int ok = fn<int (*)(uint32_t, uint32_t, uint32_t, uint32_t)>(g_pbAddCue)(page, uint32_t(pb1 - 1), uint32_t(q), 0);
     memcpy(cmd, savedCmd.constData(), kCmdLineSize);
     memcpy(tokens, savedTokens.constData(), kCmdTokensSize);
+    if (ok && g_cuesRecount.fn) fn<void (*)()>(g_cuesRecount)();
     return ok ? PbResult::Ok : PbResult::Refused;
+}
+
+int slotQ(uint64_t slot) { return slot ? int((slot - kCueStore - uint64_t(g_slide)) / 8) : 0; }
+
+int cueQ(int pb1, double cueId)
+{
+    if (pb1 < 1 || pb1 > kPlaybacks || !init() || !onGuiThread("cueQ")) return 0;
+    PbResult why;
+    return slotQ(cueSlot(pb1, cueId, &why));
+}
+
+PbResult removeStep(int pb1, double cueId, int *removedQ)
+{
+    *removedQ = 0;
+    if (pb1 < 1 || pb1 > kControllablePlaybacks) return PbResult::NotAllowed;
+    if (!ready({&g_pbRemoveStep, &g_pbFixCueIndex, &g_stackChanged, &g_cuesRefresh}, "removeStep") || !onGuiThread("removeStep"))
+        return PbResult::Unavailable;
+    uint8_t locked = 0;
+    if (rd(kConsoleLocked + uint64_t(g_slide), &locked) && locked) return PbResult::Locked;
+    uint64_t stack = 0, entries = 0;
+    uint16_t count = 0;
+    if (!rd(kPbStacks + uint64_t(g_slide) + uint64_t(pb1 - 1) * 8, &stack) || !stack || !rd(stack + 0x08, &entries)
+        || !rd(stack + 0x18, &count) || !entries || !count)
+        return PbResult::NoStack;
+    int idx = -1;
+    for (uint16_t i = 0; i < count; ++i) {
+        float id = 0;
+        if (!rd(entries + uint64_t(i) * kCueEntrySize, &id)) return PbResult::Unavailable;
+        if (qAbs(double(id) - cueId) < 0.0005) { idx = i; break; }
+    }
+    if (idx < 0) return PbResult::BadCue;
+    uint16_t q = 0;
+    rd(entries + uint64_t(idx) * kCueEntrySize + 0x14, &q);
+    if (!fn<int (*)(uint64_t, uint32_t, uint32_t)>(g_pbRemoveStep)(stack, uint32_t(idx), 1)) return PbResult::Refused;
+    uint16_t current = 0, newCount = 0;
+    if (rd(stack + 0x234, &current) && rd(stack + 0x18, &newCount) && newCount <= current)
+        *reinterpret_cast<uint16_t *>(stack + 0x234) = 0; // as the window does
+    fn<void (*)()>(g_pbFixCueIndex)();
+    *reinterpret_cast<uint32_t *>(stack + 0x228) |= 8;
+    fn<int (*)(uint64_t)>(g_stackChanged)(stack);
+    fn<void (*)()>(g_cuesRefresh)();
+    if (g_markWindowsDirty.fn) fn<void (*)()>(g_markWindowsDirty)();
+    *removedQ = q;
+    return PbResult::Ok;
+}
+
+PbResult deleteCue(int q)
+{
+    if (!ready({&g_cueDelete}, "deleteCue") || !onGuiThread("deleteCue")) return PbResult::Unavailable;
+    uint8_t locked = 0;
+    if (rd(kConsoleLocked + uint64_t(g_slide), &locked) && locked) return PbResult::Locked;
+    if (!qSlot(q)) return PbResult::BadCue;
+    // force 0: MagicQ refuses if a cue stack step or an FX still uses the cue.
+    if (!fn<int (*)(uint32_t, uint32_t)>(g_cueDelete)(uint32_t(q), 0)) return PbResult::Refused;
+    if (g_markWindowsDirty.fn) fn<void (*)()>(g_markWindowsDirty)();
+    return PbResult::Ok;
 }
 
 // ConfirmDialog (MagicQ's yes/no prompt): active flag 0x102452814, question text 0x10245274c (char[200]).
@@ -911,6 +982,9 @@ QByteArray debugRead(uint64_t base, bool deref, qint64 offset, int len, QString 
     return buf;
 }
 #else
+int cueQ(int, double) { return 0; }
+PbResult removeStep(int, double, int *q) { *q = 0; return PbResult::Unavailable; }
+PbResult deleteCue(int) { return PbResult::Unavailable; }
 QList<ProgValue> cueValues(int, double, PbResult *r) { *r = PbResult::Unavailable; return {}; }
 QList<ProgValue> cueValuesQ(int, PbResult *r) { *r = PbResult::Unavailable; return {}; }
 CueEditResult setCueValuesQ(int, const QList<CueValue> &) { return {}; }

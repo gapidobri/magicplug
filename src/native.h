@@ -126,6 +126,12 @@ CueEditResult setCueValuesQ(int q, const QList<CueValue> &values); // same, by c
 
 // Creates an empty cue in the cue store (default times, optional name ≤15 chars); returns its Q, 0 on failure.
 int createCue(const QString &name, PbResult *result);
+// Cue store number of the cue with id cueId on playback pb, 0 if none.
+int cueQ(int playback, double cueId);
+// Removes the step with cue id cueId from playback pb (1..10); the cue stays in the cue store (*removedQ).
+PbResult removeStep(int playback, double cueId, int *removedQ);
+// Deletes cue Q from the cue store; Refused if a cue stack step or FX still uses it.
+PbResult deleteCue(int q);
 // Adds store cue Q as a step on playback pb (1..10) with cue id cueId (0 = next); creates the stack if needed.
 PbResult attachCue(int playback, int q, double cueId);
 

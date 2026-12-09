@@ -315,6 +315,26 @@ func (c *Client) CueQ(q int) ([]ProgHead, error) {
 	return r.Heads, err
 }
 
+// CueQOf returns the cue store number Q of cue id cue on playback pb.
+func (c *Client) CueQOf(pb int, cue float64) (int, error) {
+	var r struct{ Q int }
+	err := c.Call("cue.get", map[string]any{"playback": pb, "cue": cue}, &r)
+	return r.Q, err
+}
+
+// RemoveFromStack removes cue id cue from playback pb (1..10), as the Cue Stack window does.
+// The cue itself stays in the cue store; its Q is returned (delete it with DeleteCue).
+func (c *Client) RemoveFromStack(pb int, cue float64) (int, error) {
+	var r struct{ Q int }
+	err := c.Call("stack.remove", map[string]any{"playback": pb, "cue": cue}, &r)
+	return r.Q, err
+}
+
+// DeleteCue deletes cue q from the cue store. MagicQ refuses while a cue stack or FX uses it.
+func (c *Client) DeleteCue(q int) error {
+	return c.Call("cue.delete", map[string]any{"q": q}, nil)
+}
+
 // AddToStack puts cue store cue q on playback pb (1..10) as cue id cue (0 = the next free id),
 // creating the playback's cue stack if it has none. Returns the cue id it got.
 func (c *Client) AddToStack(pb, q int, cue float64) (float64, error) {

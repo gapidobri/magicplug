@@ -472,8 +472,8 @@ func main() {
 		settle()
 	}
 
-	// Creates PB3 cue 200 from the cue store on the first run (cue.create + cue.set + stack.add);
-	// later runs check it and the refusals without creating anything (there is no delete).
+	// Builds PB3 cue 200 from the cue store and takes it apart again (create, fill, attach, check,
+	// remove, delete), so the test show is unchanged afterwards.
 	if section("cuecreate") {
 		_ = c.ClearSelection()
 		_ = c.ClearProgrammer()
@@ -482,16 +482,21 @@ func main() {
 		_ = c.SetIntensity(30)
 		pace()
 		progBefore := fmt.Sprint(progDump())
-		if _, err := c.Cue(3, 200); err != nil {
-			q, err := c.CreateCue("selftest 200")
-			check("cue.create", err == nil && q > 0, "%v q=%d", err, q)
-			ph, err := c.CueQ(q)
-			check("new cue is empty", err == nil && len(ph) == 0, "%v %+v", err, ph)
-			n, err := c.SetCueValuesQ(q, []magicplug.CueValue{{Head: 3, Attr: "intensity", Value: 150}, {Head: 6, Attr: "tilt", Value: 60}})
-			check("fill it by Q", err == nil && n == 3, "%v n=%d", err, n)
-			id, err := c.AddToStack(3, q, 200)
-			check("stack.add as PB3 cue 200", err == nil && id == 200, "%v id=%v", err, id)
+		if old, err := c.CueQOf(3, 200); err == nil { // left over from an older selftest version
+			_, _ = c.RemoveFromStack(3, 200)
+			_ = c.DeleteCue(old)
 		}
+		before := playback(3).Cues
+		q, err := c.CreateCue("selftest 200")
+		check("cue.create", err == nil && q > 0, "%v q=%d", err, q)
+		ph, err := c.CueQ(q)
+		check("new cue is empty", err == nil && len(ph) == 0, "%v %+v", err, ph)
+		n, err := c.SetCueValuesQ(q, []magicplug.CueValue{{Head: 3, Attr: "intensity", Value: 150}, {Head: 6, Attr: "tilt", Value: 60}})
+		check("fill it by Q", err == nil && n == 3, "%v n=%d", err, n)
+		id, err := c.AddToStack(3, q, 200)
+		check("stack.add as PB3 cue 200", err == nil && id == 200, "%v id=%v", err, id)
+		qq, err := c.CueQOf(3, 200)
+		check("cue.get reports its Q", err == nil && qq == q, "%v %d vs %d", err, qq, q)
 		check("PB3 cue 200 has the values", cueHas(3, 200, 3, 0, 150, -1) && cueHas(3, 200, 6, 5, 60, 0), "%+v", cueDump(3, 200))
 		noErr("PB3 go + jump 200", c.PlaybackGo(3))
 		pace()
@@ -500,16 +505,26 @@ func main() {
 		p := playback(3)
 		check("PB3 runs cue 200 \"selftest 200\"", p.Cue == 200 && p.Text == "selftest 200", "%+v", p)
 		_ = c.PlaybackRelease(3)
-		_, err := c.AddToStack(3, 1, 200)
+		settle()
+		_, err = c.AddToStack(3, q, 200)
 		check("adding at an existing cue id refused", errCode(err) == -32602, "%v", err)
+		err = c.DeleteCue(q)
+		check("deleting a cue in use refused", errCode(err) == -32602, "%v", err)
+		rq, err := c.RemoveFromStack(3, 200)
+		check("stack.remove cue 200", err == nil && rq == q && playback(3).Cues == before, "%v q=%d %+v", err, rq, playback(3))
+		_, err = c.CueQ(q)
+		check("removed cue still in the cue store", err == nil, "%v", err)
+		noErr("cue.delete", c.DeleteCue(q))
+		_, err = c.CueQ(q)
+		check("deleted cue is gone", errCode(err) == -32602, "%v", err)
+		_, err = c.RemoveFromStack(3, 200)
+		check("removing a missing cue refused", errCode(err) == -32602, "%v", err)
 		_, err = c.AddToStack(3, 9999, 0)
 		check("unknown Q refused", errCode(err) == -32602, "%v", err)
 		_, err = c.AddToStack(11, 1, 0)
 		check("PB11 refused", errCode(err) == 13, "%v", err)
 		_, err = c.CreateCue("this name is far too long")
 		check("long name refused", errCode(err) == -32602, "%v", err)
-		_, err = c.CueQ(9999)
-		check("cue.get unknown Q refused", errCode(err) == -32602, "%v", err)
 		check("programmer untouched", fmt.Sprint(progDump()) == progBefore, "before %s after %v", progBefore, progDump())
 		_ = c.ClearProgrammer()
 		_ = c.ClearSelection()

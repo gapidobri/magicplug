@@ -293,7 +293,7 @@ void handle(Client *c, const QByteArray &line)
                                                    QStringLiteral("selection.add"), QStringLiteral("selection.remove"),
                                                    QStringLiteral("selection.clear"), QStringLiteral("selection.group"),
                                                    QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"), QStringLiteral("programmer.get"), QStringLiteral("playback.get"), QStringLiteral("playback.go"), QStringLiteral("playback.release"),
-                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("cue.record"), QStringLiteral("cue.update"), QStringLiteral("cue.set"), QStringLiteral("cue.get"), QStringLiteral("cue.create"), QStringLiteral("stack.add"), QStringLiteral("plugins.list"),
+                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("cue.record"), QStringLiteral("cue.update"), QStringLiteral("cue.set"), QStringLiteral("cue.get"), QStringLiteral("cue.create"), QStringLiteral("stack.add"), QStringLiteral("stack.remove"), QStringLiteral("cue.delete"), QStringLiteral("plugins.list"),
                                                    QStringLiteral("plugins.start"), QStringLiteral("plugins.stop"), QStringLiteral("plugins.restart"), QStringLiteral("plugins.reload"),
                                                    QStringLiteral("subscribe"), QStringLiteral("unsubscribe"),
                                                    QStringLiteral("menu.add"), QStringLiteral("menu.remove"),
@@ -479,6 +479,34 @@ void handle(Client *c, const QByteArray &line)
         log(QStringLiteral("plugin %1: stack.add Q%2 to PB%3 as cue %4").arg(who(c)).arg(q).arg(pb).arg(added.toDouble()));
         return reply(c, id, QJsonObject{{QStringLiteral("cue"), added}, {QStringLiteral("cues"), after.size()}});
     }
+    if (method == QLatin1String("stack.remove")) {
+        const int pb = p.value(QStringLiteral("playback")).toInt(0);
+        const QJsonValue cv = p.value(QStringLiteral("cue"));
+        if (pb < 1 || pb > native::kControllablePlaybacks)
+            return fail(c, id, NotPermitted, QStringLiteral("only playbacks 1..%1 can be changed").arg(native::kControllablePlaybacks));
+        if (!cv.isDouble() || cv.toDouble() <= 0) return fail(c, id, InvalidParams, QStringLiteral("cue: the cue id to remove"));
+        if (!takeToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many requests"));
+        int q = 0;
+        const native::PbResult r = native::removeStep(pb, cv.toDouble(), &q);
+        if (r == native::PbResult::BadCue || r == native::PbResult::NoStack) return fail(c, id, InvalidParams, pbError(r));
+        if (r == native::PbResult::Locked) return fail(c, id, NotPermitted, pbError(r));
+        if (r != native::PbResult::Ok) return fail(c, id, Unavailable, r == native::PbResult::Refused ? QStringLiteral("MagicQ did not remove the cue") : native::status());
+        log(QStringLiteral("plugin %1: stack.remove PB%2 cue %3 (Q%4 kept in the cue store)").arg(who(c)).arg(pb).arg(cv.toDouble()).arg(q));
+        return reply(c, id, QJsonObject{{QStringLiteral("q"), q}, {QStringLiteral("cues"), stackIds(pb).size()}});
+    }
+    if (method == QLatin1String("cue.delete")) {
+        const int q = p.value(QStringLiteral("q")).toInt(0);
+        if (q <= 0) return fail(c, id, InvalidParams, QStringLiteral("q: the cue store number"));
+        if (!takeToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many requests"));
+        const native::PbResult r = native::deleteCue(q);
+        if (r == native::PbResult::BadCue) return fail(c, id, InvalidParams, QStringLiteral("no cue Q%1 in the cue store").arg(q));
+        if (r == native::PbResult::Refused)
+            return fail(c, id, InvalidParams, QStringLiteral("cue Q%1 is still used by a cue stack or FX (remove it from the stack first)").arg(q));
+        if (r == native::PbResult::Locked) return fail(c, id, NotPermitted, pbError(r));
+        if (r != native::PbResult::Ok) return fail(c, id, Unavailable, native::status());
+        log(QStringLiteral("plugin %1: cue.delete Q%2").arg(who(c)).arg(q));
+        return reply(c, id, QJsonObject{});
+    }
     if (method == QLatin1String("cue.get")) {
         const int pb = p.value(QStringLiteral("playback")).toInt(0);
         const QJsonValue cv = p.value(QStringLiteral("cue"));
@@ -487,7 +515,10 @@ void handle(Client *c, const QByteArray &line)
             return fail(c, id, InvalidParams, QStringLiteral("give q, or playback (1..%1) and cue id").arg(native::kPlaybacks));
         native::PbResult r;
         const QList<native::ProgValue> vals = q > 0 ? native::cueValuesQ(q, &r) : native::cueValues(pb, cv.toDouble(), &r);
-        if (r == native::PbResult::Ok) return reply(c, id, QJsonObject{{QStringLiteral("heads"), headsJson(vals)}});
+        if (r == native::PbResult::Ok)
+            return reply(c, id, QJsonObject{{QStringLiteral("q"), q > 0 ? q : native::cueQ(pb, cv.toDouble())},
+                                            {QStringLiteral("heads"), headsJson(vals)}});
+        if (r == native::PbResult::BadCue && q > 0) return fail(c, id, InvalidParams, QStringLiteral("no cue Q%1 in the cue store").arg(q));
         if (r == native::PbResult::BadCue || r == native::PbResult::NoStack) return fail(c, id, InvalidParams, pbError(r));
         return fail(c, id, Unavailable, native::status());
     }
