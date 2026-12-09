@@ -288,7 +288,16 @@ func (c *Client) OnPlaybackReleased(fn func(playback int)) error {
 type ProgValue struct {
 	Attr  int    `json:"attr"`  // attribute number
 	Name  string `json:"name"`  // documented name ("Intensity", "Pan", …), empty if undocumented
-	Value int    `json:"value"` // 0..255
+	Value int    `json:"value"` // 0..255 (coarse byte for 16-bit attributes)
+	Fine  *int   `json:"fine"`  // fine byte of a 16-bit attribute (nil for 8-bit)
+}
+
+// Value16 is the full 16-bit value (Value<<8 | Fine); for 8-bit attributes it is Value<<8.
+func (v ProgValue) Value16() int {
+	if v.Fine != nil {
+		return v.Value<<8 | *v.Fine
+	}
+	return v.Value << 8
 }
 
 // ProgHead is a head with values in the programmer.

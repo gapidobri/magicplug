@@ -53,7 +53,10 @@ struct ProgValue {
     int head = 0;    // head number as in Patch
     int channel = 0; // channel offset within the head
     int attr = 0;    // attribute number (see attributes.list)
-    int value = 0;   // 0..255
+    int value = 0;   // 0..255 (coarse byte for 16-bit attributes)
+    int fine = -1;   // fine byte of a 16-bit attribute, -1 if 8-bit
+    bool sixteenBit = false; // coarse channel of a 16-bit attribute
+    bool isFine = false;     // an unpaired fine channel (normally folded into its coarse entry)
 };
 QList<ProgValue> programmer(bool *ok = nullptr); // in programmer order
 

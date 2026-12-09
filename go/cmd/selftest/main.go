@@ -121,6 +121,31 @@ func progHas(head, attr, value int) bool {
 	return false
 }
 
+func progCount(head, attr int) int {
+	n := 0
+	ph, _ := c.Programmer()
+	for _, h := range ph {
+		for _, v := range h.Values {
+			if h.Head == head && v.Attr == attr {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func progFine(head, attr int) bool {
+	ph, _ := c.Programmer()
+	for _, h := range ph {
+		for _, v := range h.Values {
+			if h.Head == head && v.Attr == attr && v.Fine != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func progDump() []magicplug.ProgHead {
 	ph, _ := c.Programmer()
 	return ph
@@ -261,6 +286,7 @@ func main() {
 		noErr("tilt by number", c.SetAttribute(5, 100))
 		pace()
 		check("programmer: heads 5,6 pan 128, tilt 100", progHas(5, 4, 128) && progHas(6, 4, 128) && progHas(5, 5, 100) && progHas(6, 5, 100), "%+v", progDump())
+		check("16-bit pan reported once, with fine", progCount(5, 4) == 1 && progFine(5, 4), "%+v", progDump())
 		err = c.SetAttribute("nonsense", 1)
 		check("unknown attribute refused", errCode(err) == -32602, "got %v", err)
 		if p, err := c.Screenshot(); noErr("screenshot (programmer)", err) {

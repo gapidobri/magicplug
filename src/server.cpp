@@ -407,6 +407,8 @@ void handle(Client *c, const QByteArray &line)
         for (const native::ProgValue &v : vals) {
             if (!byHead.contains(v.head)) order << v.head;
             QJsonObject o{{QStringLiteral("attr"), v.attr}, {QStringLiteral("value"), v.value}};
+            if (v.fine >= 0) o.insert(QStringLiteral("fine"), v.fine);
+            if (v.isFine) o.insert(QStringLiteral("isFine"), true);
             if (const char *n = attributeName(v.attr)) o.insert(QStringLiteral("name"), QString::fromLatin1(n));
             byHead[v.head] << o;
         }

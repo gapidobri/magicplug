@@ -95,7 +95,11 @@ func main() {
 					if name == "" {
 						name = fmt.Sprintf("attr%d", v.Attr)
 					}
-					fmt.Printf("  %s=%d", name, v.Value)
+					if v.Fine != nil {
+						fmt.Printf("  %s=%d.%d", name, v.Value, *v.Fine)
+					} else {
+						fmt.Printf("  %s=%d", name, v.Value)
+					}
 				}
 				fmt.Println()
 			}

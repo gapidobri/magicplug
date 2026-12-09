@@ -575,17 +575,34 @@ QList<ProgValue> programmer(bool *ok)
     if (!rd(kProgFirst + g_slide, &node)) return out;
     for (uint32_t steps = 0; node; ++steps) {
         if (node < lo || node >= hi || (node - t.heads) % kRecSize || steps > t.count) return {};
-        uint32_t head = 0, attr = 0, flags = 0;
+        uint32_t head = 0, attr = 0, flags = 0, kind = 0;
         uint16_t chan = 0;
         uint8_t value = 0;
         if (!rd(node + 0x30, &head) || !rd(node + 0x3c, &attr) || !rd(node + 0x68, &flags) || !rd(node + 0x20, &chan)
-            || !rd(node + 0x72, &value) || !rd(node + 0x08, &node))
+            || !rd(node + 0x34, &kind) || !rd(node + 0x72, &value) || !rd(node + 0x08, &node))
             return {};
         if (!(flags & 0x2)) continue; // not (any longer) in the programmer
-        out << ProgValue{int(head), int(chan), int(attr), int(value)};
+        ProgValue v{int(head), int(chan), int(attr), int(value)};
+        v.isFine = kind & 0x8;        // +0x34 bit3: fine channel of a 16-bit attribute
+        v.sixteenBit = kind & 0x4;    // +0x34 bit2: coarse channel of a 16-bit attribute
+        out << v;
+    }
+    // Fold each fine channel into its coarse partner (same head + attribute, the channel before it).
+    QList<ProgValue> merged;
+    QList<ProgValue> fines;
+    for (const ProgValue &v : std::as_const(out)) (v.isFine ? fines : merged) << v;
+    for (const ProgValue &f : std::as_const(fines)) {
+        bool paired = false;
+        for (ProgValue &c : merged)
+            if (c.head == f.head && c.attr == f.attr && c.channel == f.channel - 1 && c.sixteenBit) {
+                c.fine = f.value;
+                paired = true;
+                break;
+            }
+        if (!paired) merged << f; // keep it visible rather than dropping data
     }
     if (ok) *ok = true;
-    return out;
+    return merged;
 }
 
 // DEBUG ONLY (MAGICPLUG_DEBUG=1): safe read of MagicQ memory for reverse engineering.
