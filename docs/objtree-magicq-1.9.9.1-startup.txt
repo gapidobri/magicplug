@@ -1,0 +1,635 @@
+magicplug object dump  2026-12-09T00:02:06
+app=MagicQ 1.9.9.1  qt=6.11.1  objects=369
+
+== Class histogram
+  166  QAction
+   46  SoftButton
+   44  QPanGesture
+   10  QMenu
+    6  QWidget
+    5  QActionGroup
+    4  QScrollBar
+    4  QBoxLayout
+    4  OutputBoxs
+    4  ExecBoxs
+    3  GroupBoxs
+    2  QScroller
+    2  QScrollArea
+    2  QObject
+    2  QLabel
+    2  QFlickGesture
+    2  ProgBoxs
+    2  MediaBoxs
+    2  CueStackBoxs
+    2  Boxs
+    1  WizardDialog
+    1  WinSizeDialog
+    1  ValsBoxs
+    1  StatusButton5
+    1  StatusButton4
+    1  StatusButton2
+    1  StatusButton
+    1  StackStoreBoxs
+    1  SelectDialog
+    1  RecOptBoxs
+    1  RDMBoxs
+    1  QWindowsStyle
+    1  QWidgetWindow
+    1  QVBoxLayout
+    1  QToolButton
+    1  QTimer
+    1  QThread
+    1  QStyleSheetStyle
+    1  QSingleShotTimer
+    1  QPointingDevice
+    1  QOpenGLWidget
+    1  QMenuBar
+    1  QGestureManager
+    1  QCocoaEventDispatcher
+    1  QApplication
+    1  PosBoxs
+    1  PlaybackBoxs
+    1  PatchBoxs
+    1  Panel
+    1  PalViewBoxs
+    1  PageBoxs
+    1  NetBoxs
+    1  MessageDialog
+    1  MacroBoxs
+    1  MQMainWindow
+    1  LineBoxs
+    1  LayoutBoxs
+    1  KeyboardDialog
+    1  IntBoxs
+    1  HelpBoxs
+    1  HeadMacroBoxs
+    1  HeadEditBoxs
+    1  FxBoxs
+    1  FileMgrBoxs
+    1  FastDialog
+    1  FXEditBoxs
+    1  DebugBoxs
+    1  CueStoreBoxs
+    1  ControlBoxs
+    1  ConfirmDialog
+    1  CommandButton
+    1  ColBoxs
+    1  CalibrateDialog
+    1  BoxContainer
+    1  BeamBoxs
+
+== App-defined classes: own signals / slots / invokables / properties
+BeamBoxs : Boxs
+BoxContainer : QWidget
+    slot  void setMonitor(int)
+Boxs : BoxsBase
+    slot  void start_progress_overlay()
+    slot  void stop_progress_overlay()
+    slot  void hide_window()
+    method  void wnd_fn(uint32_t,uint16_t,uint32_t)
+BoxsBase : QWidget
+CalibrateBase : QDialog
+CalibrateDialog : CalibrateBase
+ColBoxs : Boxs
+CommandButton : QPushButton
+    signal  void nameEntryChanged(QString)
+    slot  void showComment(QString)
+    slot  void showProgress(QString,float)
+    slot  void showError(QString)
+ConfirmDialog : QDialog
+    method  void wnd_fn(uint32_t,uint16_t,uint32_t)
+ControlBoxs : Boxs
+CueStackBoxs : Boxs
+CueStoreBoxs : Boxs
+DebugBoxs : Boxs
+ExecBoxs : Boxs
+FXEditBoxs : Boxs
+FastDialog : QDialog
+    method  void wnd_fn(uint32_t,uint16_t,uint32_t)
+FileMgrBoxs : Boxs
+    slot  void win_callback()
+FxBoxs : Boxs
+GroupBoxs : Boxs
+HeadEditBoxs : Boxs
+HeadMacroBoxs : Boxs
+HelpBoxs : Boxs
+IntBoxs : Boxs
+KeyboardDialog : QDialog
+    method  void wnd_fn(uint32_t,uint16_t,uint32_t)
+LayoutBoxs : Boxs
+LineBoxs : Boxs
+MQMainWindow : RootWindow
+    signal  void MPOpened()
+    signal  void MPClosed()
+    signal  void create_test_show()
+    signal  void menubarHeightChanged(int)
+    slot  void Tick()
+    slot  void ShowVis(bool)
+    slot  void ShowVis()
+    slot  void HideVis()
+    slot  void closeVis()
+    slot  void resetVis()
+    slot  void ToggleOverlayVis()
+    slot  void ToggleVis()
+    slot  void showOldVis()
+    slot  void OverlayVis()
+    slot  void setMpMenuOptions(bool)
+    slot  void updateTitle()
+    slot  void setDemoMode(int)
+    slot  void enableMPMenuOptions(bool)
+    slot  void file_new()
+    slot  void file_save()
+    slot  void file_save_as()
+    slot  void file_save_copy()
+    slot  void file_load()
+    slot  void file_load_backup()
+    slot  void file_load_console()
+    slot  void file_open_explorer()
+    slot  void tools_import_head()
+    slot  void file_import_show()
+    slot  void file_export_show()
+    slot  void file_import_settings()
+    slot  void file_export_settings()
+    slot  void file_print_window()
+    slot  void file_paperwork()
+    slot  void file_quit()
+    slot  void edit_undo()
+    slot  void edit_redo()
+    slot  void edit_history()
+    slot  void edit_copy()
+    slot  void edit_paste()
+    slot  void edit_search()
+    slot  void edit_select_all()
+    slot  void openSelectMidiDialog()
+    slot  void resetMidi()
+    slot  void set_panel_full()
+    slot  void set_panel_simple()
+    slot  void set_panel_touch()
+    slot  void set_panel_touch_faders()
+    slot  void set_panel_touch_stadium()
+    slot  void set_panel_touch_keypad()
+    slot  void set_panel_maxi()
+    slot  void set_panel_mq500_single()
+    slot  void set_panel_mq500()
+    slot  void set_panel_mq500_panel()
+    slot  void set_panel_mq500m_panel()
+    slot  void set_panel_stad_prog()
+    slot  void set_panel_mq250m()
+    slot  void set_panel_mq250m_panel()
+    slot  void toggle_panel_fullscreen()
+    slot  void set_shape()
+    slot  void set_fixed_rows()
+    slot  void set_external_win()
+    slot  void close_win()
+    slot  void close_all()
+    slot  void intern_all()
+    slot  void set_layout()
+    slot  void toggle_training()
+    slot  void tools_convert_cmv()
+    slot  void tools_dmx_view()
+    slot  void tools_rdm()
+    slot  void tools_resp()
+    slot  void tools_multiwin_client()
+    slot  void tools_logviewer()
+    slot  void tools_netmap()
+    slot  void tools_supportfile()
+    slot  void tools_load_support_show()
+    slot  void tools_update_heads_internal()
+    slot  void tools_update_heads_public()
+    slot  void tools_update_software()
+    slot  void tools_change_file_loc()
+    slot  void tools_forgot_genetix_pin()
+    slot  void tools_reissue_genetix()
+    slot  void tools_reissue_genetix_new_serial()
+    slot  void tools_unserialise_genetix()
+    slot  void tools_factory_test_genetix()
+    slot  void setup()
+    slot  void open_window()
+    slot  void help_about()
+    slot  void help_manual()
+    slot  void help_install()
+    slot  void inStadiumMode(bool)
+    slot  void touchScreenTouched()
+    slot  void openStadiumWingWindow()
+    slot  void closeStadiumWingWindow()
+    slot  bool createLegendWindow()
+    slot  bool removeLegendWindow()
+    slot  QWidget* getLegendWindow()
+    slot  void closeRequested()
+    slot  QString saveScreenshot()
+    slot  void git_import_heads()
+    slot  void git_export_heads()
+    slot  void git_update_export_list()
+    slot  void git_move_heads()
+MacroBoxs : Boxs
+MediaBoxs : Boxs
+MessageDialog : QDialog
+    method  void wnd_fn(uint32_t,uint16_t,uint32_t)
+NetBoxs : Boxs
+OutputBoxs : Boxs
+PageBoxs : Boxs
+PalViewBoxs : Boxs
+Panel : QWidget
+PatchBoxs : Boxs
+    slot  int win_patch_test_show()
+PlaybackBoxs : Boxs
+PosBoxs : Boxs
+ProgBoxs : Boxs
+RDMBoxs : Boxs
+RecOptBoxs : Boxs
+RootWindow : QWidget
+    signal  void quitRequested()
+    slot  void checkPosition()
+SelectDialog : QDialog
+    signal  void selectBitmapChanged()
+    signal  void cancelled()
+    signal  void hidden()
+    method  void wnd_fn(uint32_t,uint16_t,uint32_t)
+SoftButton : QPushButton
+    slot  void mouseHeld()
+    method  void wnd_fn(uint32_t,uint16_t,uint32_t)
+StackStoreBoxs : Boxs
+StatusButton : QPushButton
+StatusButton2 : QPushButton
+StatusButton4 : QPushButton
+StatusButton5 : QPushButton
+ValsBoxs : Boxs
+WinSizeDialog : QDialog
+    method  void wnd_fn(uint32_t,uint16_t,uint32_t)
+WizardDialog : QDialog
+    method  void wnd_fn(uint32_t,uint16_t,uint32_t)
+
+== QCoreApplication tree
+QApplication @0x16ce36928
+  QCocoaEventDispatcher @0x7644c5eb80
+    QSingleShotTimer @0x76453a6440
+  QObject @0x7644c64750
+  QStyleSheetStyle @0x76452d0420
+    QWindowsStyle #windows @0x7644c60b90
+  QGestureManager @0x764485cfc0
+    QPanGesture @0x76450be9c0
+    QPanGesture @0x76450be9d0
+    QPanGesture @0x76450be9e0
+    QPanGesture @0x76450be9f0
+    QPanGesture @0x76450bea00
+    QPanGesture @0x76450bea10
+    QPanGesture @0x76450bea20
+    QPanGesture @0x76450bea30
+    QPanGesture @0x76450bea40
+    QPanGesture @0x76450bea50
+    QPanGesture @0x76450bea60
+    QPanGesture @0x76450bea70
+    QPanGesture @0x76450bea80
+    QPanGesture @0x76450bea90
+    QPanGesture @0x76450beaa0
+    QPanGesture @0x76450beab0
+    QPanGesture @0x76450beac0
+    QPanGesture @0x76450bead0
+    QPanGesture @0x76450beae0
+    QPanGesture @0x76450beaf0
+    QPanGesture @0x76450beb00
+    QPanGesture @0x76450beb10
+    QPanGesture @0x76450beb20
+    QPanGesture @0x76450beb30
+    QPanGesture @0x76450beb40
+    QPanGesture @0x76450beb50
+    QPanGesture @0x76450beb60
+    QPanGesture @0x76450beb70
+    QPanGesture @0x76450beb80
+    QPanGesture @0x76450beb90
+    QPanGesture @0x76450beba0
+    QPanGesture @0x76450bebb0
+    QPanGesture @0x76450bebc0
+    QPanGesture @0x76450bebd0
+    QPanGesture @0x76450bebe0
+    QPanGesture @0x76450bebf0
+    QPanGesture @0x76450bec00
+    QPanGesture @0x76450bec10
+    QPanGesture @0x76450bec20
+    QPanGesture @0x76450bec30
+    QPanGesture @0x76450bec40
+    QPanGesture @0x76450bec50
+    QPanGesture @0x76450bec60
+    QPanGesture @0x76450bec70
+    QFlickGesture @0x7644c66100
+    QFlickGesture @0x7644c66110
+  QObject @0x7645b13900
+  QPointingDevice @0x7644c663f0
+
+== Top-level widgets (not already listed)
+QMenu @0x76458403c0  [geo=0,0 100x30 hidden WINDOW title="Tools"]
+  QAction @0x76450be480  [text="Tools" submenu]
+  QAction @0x764494c3a0  [separator]
+  QAction @0x764494c400  [separator]
+  QAction @0x764494c440  [separator]
+  QAction @0x764494c4b0  [separator]
+CalibrateDialog : QDialog @0x764539fe90  [geo=0,0 640x480 hidden WINDOW title="CALIBRATE"]
+QMenu @0x7645840330  [geo=0,0 100x30 hidden WINDOW title="Window"]
+  QAction @0x76450be460  [text="Window" submenu]
+  QAction @0x7644c5f360  [separator]
+  QAction @0x7644c5f210  [separator]
+  QAction @0x7644c5f010  [separator]
+  QAction @0x7644c5ef90  [separator]
+  QAction @0x7644c5ef10  [separator]
+QMenu @0x7645840270  [geo=0,0 100x30 hidden WINDOW title="Setup"]
+  QAction @0x76450be420  [text="Setup" submenu]
+KeyboardDialog : QDialog @0x76458406c0  [geo=0,0 100x30 hidden WINDOW title="KEYBOARD"]
+  QScrollArea @0x7644964540  [geo=0,0 100x30 hidden]
+    QWidget #qt_scrollarea_viewport @0x76450a26a0  [geo=0,0 100x30 hidden]
+      QLabel @0x76449644e0  [geo=0,0 100x30 hidden text=""]
+      QScroller @0x76458e0c40
+    QWidget #qt_scrollarea_hcontainer @0x7644ffa4c0  [geo=0,0 100x16 hidden]
+      QScrollBar @0x76450a26d0  [geo=0,0 100x16 hidden]
+      QBoxLayout @0x76458e08e0
+    QWidget #qt_scrollarea_vcontainer @0x7645397640  [geo=0,0 16x30 hidden]
+      QBoxLayout @0x76458e0920
+      QScrollBar @0x7645840780  [geo=0,0 16x30 hidden]
+QMenu @0x76458402d0  [geo=0,0 100x30 hidden WINDOW title="Layout"]
+  QAction @0x76450be450  [text="Layout" submenu]
+QMenu @0x76458402a0  [geo=0,0 100x30 hidden WINDOW title="View"]
+  QAction @0x76450be470  [text="View" submenu]
+  QAction @0x7644c5ffa0  [separator]
+  QAction @0x764494c050  [separator]
+  QAction @0x764494c130  [separator]
+SelectDialog : QDialog @0x7645841fe0  [geo=0,0 100x30 hidden WINDOW title="SELECT"]
+  QScrollArea @0x7644987090  [geo=0,0 100x30 hidden]
+    QWidget #qt_scrollarea_viewport @0x76450a2ac0  [geo=0,0 100x30 hidden]
+      QLabel @0x7644986160  [geo=0,0 100x30 hidden text=""]
+      QScroller @0x76458e0da0
+    QWidget #qt_scrollarea_hcontainer @0x7644ffa1c0  [geo=0,0 100x16 hidden]
+      QScrollBar @0x76450a2a90  [geo=0,0 100x16 hidden]
+      QBoxLayout @0x76458e0ce0
+    QWidget #qt_scrollarea_vcontainer @0x764501ab00  [geo=0,0 16x30 hidden]
+      QBoxLayout @0x76458e0d20
+      QScrollBar @0x7645842070  [geo=0,0 16x30 hidden]
+MessageDialog : QDialog @0x7644987450  [geo=0,0 100x30 hidden WINDOW title="MESSAGE"]
+MQMainWindow : QWidget @0x16ce363d0  [geo=10,35 1280x768 visible WINDOW title="MagicQ PC (Demo Mode)"]
+  BoxContainer : QWidget @0x76453e68e0  [geo=0,0 100x30 visible]
+  QOpenGLWidget #glSurfacePrimer @0x76453e6940  [geo=0,0 1x1 hidden]
+  QThread #Profiler @0x16ce368d8
+  QTimer @0x7644c5ef00  [interval=40ms active]
+  QVBoxLayout @0x76453a7960
+  QAction @0x76450be4c0  [text="New" shortcut=Meta+N]
+  QAction @0x7644c64b60  [text="Open (Load Show)" shortcut=Meta+O]
+  QAction @0x7644c64b70  [text="Save" shortcut=Meta+S]
+  QAction @0x7644c64b80  [text="Save As" shortcut=Meta+Shift+S]
+  QAction @0x7644c5f840  [text="Save a Copy"]
+  QAction @0x7644c5f800  [text="Load Show + Console "]
+  QAction @0x7644c64ba0  [text="Load Backup "]
+  QAction @0x7644c60bd0  [text="Open Show folder"]
+  QAction @0x7644c64bb0  [text="Import Show"]
+  QAction @0x7644c60be0  [text="Import Settings"]
+  QAction @0x76450be500  [text="Export Show"]
+  QAction @0x7644c5f770  [text="Export Settings"]
+  QAction @0x7644c64bc0  [text="Print Window" shortcut=Meta+P]
+  QAction @0x7644c60c00  [text="Print Paperwork"]
+  QAction @0x7644c60bf0  [text="Quit" shortcut=Meta+Q]
+  QAction @0x7644c5f6f0  [text="Undo" shortcut=Meta+Z]
+  QAction @0x76450be530  [text="Redo" shortcut=Meta+Shift+Z]
+  QAction @0x76450be540  [text="Undo History"]
+  QAction @0x7644c60c10  [text="Copy" shortcut=Meta+C]
+  QAction @0x7644c60c20  [text="Paste" shortcut=Meta+V]
+  QAction @0x7644c64be0  [text="Select All" shortcut=Meta+A]
+  QAction @0x76450be550  [text="Find" shortcut=Meta+F]
+  QAction @0x76450be560  [text="General" shortcut=Meta+, menuRole=5]
+  QAction @0x76450be570  [text="DMX IO"]
+  QAction @0x76450be580  [text="Wings"]
+  QAction @0x76450be590  [text="Media"]
+  QAction @0x76450be5a0  [text="Monitors"]
+  QAction @0x76450be5b0  [text="Status"]
+  QAction @0x76450be5c0  [text="File Manager"]
+  QAction @0x76450be5d0  [text="Net Manager"]
+  QAction @0x76450be5e0  [text="Setup"]
+  QAction @0x76450be5f0  [text="Patch"]
+  QAction @0x76450be600  [text="Group"]
+  QAction @0x76450be610  [text="Intensity"]
+  QAction @0x76450be620  [text="Position"]
+  QAction @0x76450be630  [text="Colour"]
+  QAction @0x76450be640  [text="Beam"]
+  QAction @0x76450be650  [text="FX"]
+  QAction @0x76450be660  [text="Media"]
+  QAction @0x76450be670  [text="Layout"]
+  QAction @0x76450be680  [text="Page"]
+  QAction @0x76450be690  [text="Playbacks"]
+  QAction @0x76450be6a0  [text="Stack Store"]
+  QAction @0x76450be6b0  [text="Cue Store"]
+  QAction @0x76450be6c0  [text="Execute"]
+  QAction @0x76450be6d0  [text="Macro"]
+  QAction @0x76450be6e0  [text="Outputs"]
+  QAction @0x76450be6f0  [text="Programmer"]
+  QAction @0x76450be700  [text="Cue Stack"]
+  QAction @0x76450be710  [text="Cue"]
+  QAction @0x76450be720  [text="Timeline"]
+  QAction @0x76450be730  [text="Plot"]
+  QAction @0x76450be740  [text="Curve Editor"]
+  QAction @0x76450be750  [text="Timeline Editor"]
+  QAction @0x76450be760  [text="Colour Picker"]
+  QAction @0x76450be770  [text="Audio"]
+  QAction @0x76450be780  [text="Framing Blades"]
+  QAction @0x76450be790  [text="Help"]
+  QActionGroup @0x7644c64c10
+  QAction @0x7644c5fc60  [text="Max" checked]
+  QAction @0x7644c5fcb0  [text="Top" unchecked]
+  QAction @0x7644c5fce0  [text="Bottom" unchecked]
+  QAction @0x7644c5fc90  [text="Left" unchecked]
+  QAction @0x7644c5fd30  [text="Right" unchecked]
+  QAction @0x7644c5fd60  [text="Top Left" unchecked]
+  QAction @0x7644c5fd90  [text="Top Right" unchecked]
+  QAction @0x7644c5fdc0  [text="Bottom Left" unchecked]
+  QAction @0x7644c5fdf0  [text="Bottom Right" unchecked]
+  QAction @0x7644c5fe20  [text="Left 1" unchecked]
+  QAction @0x7644c5fe50  [text="Left 2" unchecked]
+  QAction @0x7644c5fe80  [text="Left 3" unchecked]
+  QAction @0x7644c5feb0  [text="Left 4" unchecked]
+  QAction @0x7644c5fee0  [text="Right 1" unchecked]
+  QAction @0x7644c5ff10  [text="Right 2" unchecked]
+  QAction @0x7644c5ff40  [text="Right 3" unchecked]
+  QAction @0x7644c5ff70  [text="Right 4" unchecked]
+  QActionGroup @0x7644c5ffc0
+  QAction @0x7644c64c30  [text="Default" checked disabled]
+  QAction @0x7644c64c40  [text="Fixed 1 rows" unchecked disabled]
+  QAction @0x7644c64c50  [text="Fixed 2 rows" unchecked disabled]
+  QAction @0x7644c64c60  [text="Fixed 3 rows" unchecked disabled]
+  QActionGroup @0x764494c070
+  QAction @0x7644c64c70  [text="Internal" checked]
+  QAction @0x7644c64c80  [text="External 1" unchecked]
+  QAction @0x7644c64c90  [text="External 2" unchecked]
+  QAction @0x7644c64ca0  [text="External 3" unchecked]
+  QAction @0x7644c64cb0  [text="External 4" unchecked]
+  QAction @0x76450be7a0  [text="Close"]
+  QAction @0x764494c160  [text="Close All"]
+  QAction @0x7644c64cc0  [text="Intern All"]
+  QActionGroup @0x7644c60c30
+  QAction @0x76450be7b0  [text="Layout 1" unchecked]
+  QAction @0x76450be7c0  [text="Layout 2" unchecked]
+  QAction @0x76450be7d0  [text="Layout 3" unchecked]
+  QAction @0x76450be7e0  [text="Layout 4" unchecked]
+  QAction @0x76450be7f0  [text="Layout 5" unchecked]
+  QAction @0x76450be800  [text="Layout 6" unchecked]
+  QAction @0x76450be810  [text="Layout 7" unchecked]
+  QAction @0x76450be820  [text="Layout 8" unchecked]
+  QAction @0x76450be830  [text="Layout 9" unchecked]
+  QAction @0x76450be840  [text="Layout 10" unchecked]
+  QAction @0x76450be850  [text="Layout 11" unchecked]
+  QAction @0x76450be860  [text="Layout 12" unchecked]
+  QAction @0x7644c64ce0  [text="DMX Viewer"]
+  QAction @0x764494c340  [text="RDM"]
+  QAction @0x76450be870  [text="CMV Converter"]
+  QAction @0x764494c330  [text="Multi Window Client"]
+  QAction @0x764494c380  [text="Net Map"]
+  QAction @0x7644c60c40  [text="Log Viewer"]
+  QAction @0x76450be880  [text="Support File Summary"]
+  QAction @0x764494c3e0  [text="Load Support Show"]
+  QAction @0x76450be890  [text="Virtual (USB) MIDI Setup..."]
+  QAction @0x7644c64d00  [text="Reconnect Virtual (USB) MIDI"]
+  QAction @0x7644c64d10  [text="Create Test Show"]
+  QAction @0x7644c64d20  [text="Change Files Location"]
+  QAction @0x764494c480  [text="Training Large Font" unchecked]
+  QAction @0x76450be8a0  [text="Update Software"]
+  QAction @0x764494c4e0  [text="Update Heads"]
+  QAction @0x7644c64d30  [text="Install Head file(s)"]
+  QAction @0x7644c60c50  [text="View Visualiser" unchecked]
+  QAction @0x7644c60c60  [text="Reset Vis position"]
+  QAction @0x764494c550  [text="Overlay Vis" unchecked]
+  QAction @0x76450be8b0  [text="Full" checked]
+  QAction @0x764494c5a0  [text="Simple" unchecked]
+  QAction @0x7644c64d40  [text="MaxiWing" unchecked]
+  QAction @0x7644c60c70  [text="Stadium Connect" unchecked]
+  QAction @0x7644c64d60  [text="Touch Compact" unchecked]
+  QAction @0x7644c64d70  [text="Touch Compact Faders" unchecked]
+  QAction @0x7644c60c80  [text="Touch Stadium Keypad" unchecked]
+  QAction @0x76450be8c0  [text="Touch Stadium" unchecked]
+  QActionGroup @0x764494c6c0
+  QAction @0x764494c700  [text="Previs MQ250M Panel" unchecked]
+  QAction @0x7644c64d80  [text="Previs MQ500 Panel" unchecked]
+  QAction @0x7644c60c90  [text="Previs MQ500M Panel" unchecked]
+  QAction @0x76450be8d0  [text="Previs MQ500M Single monitor" unchecked]
+  QAction @0x76450be8e0  [text="Full screen" unchecked]
+  QAction @0x764494c7d0  [text="Manual"]
+  QAction @0x76450be8f0  [text="Install Wings/Interfaces"]
+  QAction @0x7644c64d90  [text="About"]
+  Panel : QWidget @0x76458e8090  [geo=0,0 1280x768 visible]
+    ConfirmDialog : QDialog @0x7645841fb0  [geo=0,0 100x30 hidden WINDOW title="CONFIRM"]
+    WizardDialog : QDialog @0x76458420d0  [geo=0,0 100x30 hidden WINDOW title="WIZARD"]
+    FastDialog : QDialog @0x76449876f0  [geo=0,0 100x30 hidden WINDOW title="FAST"]
+    WinSizeDialog : QDialog @0x7644987060  [geo=0,0 100x30 hidden WINDOW title="WINDOW"]
+    StatusButton : QPushButton @0x7644984390  [geo=135,441 385x39 visible text=""]
+    StatusButton2 : QPushButton @0x7644ffa200  [geo=0,0 100x30 hidden text=""]
+    StatusButton4 : QPushButton @0x76458e8570  [geo=0,0 100x30 hidden text=""]
+    StatusButton5 : QPushButton @0x7645842160  [geo=0,0 100x30 hidden text=""]
+    CommandButton : QPushButton @0x7644ffa180  [geo=520,441 385x39 visible text=""]
+    SoftButton : QPushButton @0x764587a800  [geo=80,10 73x0 visible text=""]
+    SoftButton : QPushButton @0x764587b200  [geo=153,10 73x0 visible text=""]
+    SoftButton : QPushButton @0x76459d8000  [geo=226,10 73x0 visible text=""]
+    SoftButton : QPushButton @0x76459d8a00  [geo=299,10 73x0 visible text=""]
+    SoftButton : QPushButton @0x76459d9400  [geo=372,10 73x0 visible text=""]
+    SoftButton : QPushButton @0x76459d9e00  [geo=445,10 73x0 visible text=""]
+    SoftButton : QPushButton @0x76459da800  [geo=518,10 73x0 visible text=""]
+    SoftButton : QPushButton @0x76459db200  [geo=591,10 73x0 visible text=""]
+    SoftButton : QPushButton @0x76459e0000  [geo=664,10 73x0 visible text=""]
+    SoftButton : QPushButton @0x76459e0a00  [geo=737,10 73x0 visible text=""]
+    SoftButton : QPushButton @0x76459e1400  [geo=810,10 73x0 visible text=""]
+    SoftButton : QPushButton @0x76459e1e00  [geo=883,10 73x0 visible text=""]
+    SoftButton : QPushButton @0x764504de00  [geo=80,10 55x50 visible text=""]
+    SoftButton : QPushButton @0x764504f200  [geo=135,10 55x50 visible text=""]
+    SoftButton : QPushButton @0x764504e800  [geo=190,10 55x50 visible text=""]
+    SoftButton : QPushButton @0x7645a04000  [geo=245,10 55x50 visible text=""]
+    SoftButton : QPushButton @0x7645a04a00  [geo=300,10 55x50 visible text=""]
+    SoftButton : QPushButton @0x7645a05400  [geo=355,10 55x50 visible text=""]
+    SoftButton : QPushButton @0x7645a05e00  [geo=410,10 55x50 visible text=""]
+    SoftButton : QPushButton @0x7645a06800  [geo=465,10 55x50 visible text=""]
+    SoftButton : QPushButton @0x7645a07200  [geo=520,10 55x50 visible text=""]
+    SoftButton : QPushButton @0x7645a08000  [geo=575,10 55x50 visible text=""]
+    SoftButton : QPushButton @0x7645a08a00  [geo=630,10 55x50 visible text=""]
+    SoftButton : QPushButton @0x7645a09400  [geo=685,10 55x50 visible text=""]
+    SoftButton : QPushButton @0x7645a09e00  [geo=740,10 55x50 visible text=""]
+    SoftButton : QPushButton @0x7645a0a800  [geo=795,10 55x50 visible text=""]
+    SoftButton : QPushButton @0x7645a0b200  [geo=850,10 55x50 visible text=""]
+    SoftButton : QPushButton @0x7645a0c000  [geo=905,10 55x50 visible text=""]
+    SoftButton : QPushButton @0x76459e2800  [geo=80,480 88x68 visible text=""]
+    SoftButton : QPushButton @0x76459e3200  [geo=168,480 88x68 visible text=""]
+    SoftButton : QPushButton @0x7645a34000  [geo=256,480 88x68 visible text=""]
+    SoftButton : QPushButton @0x7645a34a00  [geo=344,480 88x68 visible text=""]
+    SoftButton : QPushButton @0x7645a35400  [geo=432,480 88x68 visible text=""]
+    SoftButton : QPushButton @0x7645a35e00  [geo=520,480 88x68 visible text=""]
+    SoftButton : QPushButton @0x7645a36800  [geo=608,480 88x68 visible text=""]
+    SoftButton : QPushButton @0x7645a37200  [geo=696,480 88x68 visible text=""]
+    SoftButton : QPushButton @0x7645a38000  [geo=784,480 88x68 visible text=""]
+    SoftButton : QPushButton @0x7645a38a00  [geo=872,480 88x68 visible text=""]
+    SoftButton : QPushButton @0x7645a0ca00  [geo=80,60 55x105 visible text=""]
+    SoftButton : QPushButton @0x7645a0d400  [geo=80,165 55x105 visible text=""]
+    SoftButton : QPushButton @0x7645a0de00  [geo=80,270 55x105 visible text=""]
+    SoftButton : QPushButton @0x7645a0f200  [geo=80,375 55x105 visible text=""]
+    SoftButton : QPushButton @0x7645a3c000  [geo=905,60 55x105 visible text=""]
+    SoftButton : QPushButton @0x7645a3ca00  [geo=905,165 55x105 visible text=""]
+    SoftButton : QPushButton @0x7645a3d400  [geo=905,270 55x105 visible text=""]
+    SoftButton : QPushButton @0x7645a3de00  [geo=905,375 55x105 visible text=""]
+    OutputBoxs : QWidget @0x7644d31200  [geo=135,61 770x380 hidden]
+    ProgBoxs : QWidget @0x7645a84000  [geo=135,61 770x380 hidden]
+    PatchBoxs : QWidget @0x7644ecd000  [geo=135,61 770x380 hidden]
+    HeadMacroBoxs : QWidget @0x76448c17a0  [geo=135,61 770x380 hidden]
+    IntBoxs : QWidget @0x7644cfb1e0  [geo=135,61 770x380 hidden]
+    HeadEditBoxs : QWidget @0x76449c8280  [geo=135,61 770x380 hidden]
+    ValsBoxs : QWidget @0x76453b4600  [geo=135,61 770x380 hidden]
+    StackStoreBoxs : QWidget @0x7644d36a80  [geo=135,61 770x380 hidden]
+    CueStackBoxs : QWidget @0x76452f9e00  [geo=135,61 770x380 hidden]
+    PageBoxs : QWidget @0x7645051f40  [geo=135,61 770x380 hidden]
+    CueStoreBoxs : QWidget @0x76451c6a00  [geo=135,61 770x380 hidden]
+    PlaybackBoxs : QWidget @0x7644cfb2c0  [geo=135,61 770x380 hidden]
+    FileMgrBoxs : QWidget @0x7644a34000  [geo=135,61 770x380 hidden]
+    MacroBoxs : QWidget @0x7644d08840  [geo=135,61 770x380 hidden]
+    DebugBoxs : QWidget @0x7645a8f800  [geo=135,61 770x380 hidden]
+    RecOptBoxs : QWidget @0x764513a880  [geo=135,61 770x380 hidden]
+    PalViewBoxs : QWidget @0x76451c6b80  [geo=135,61 770x380 hidden]
+    FxBoxs : QWidget @0x7644a31000  [geo=135,61 770x380 hidden]
+    OutputBoxs : QWidget @0x7644d32a00  [geo=135,61 770x380 hidden]
+    CueStackBoxs : QWidget @0x76452fa080  [geo=135,61 770x380 hidden]
+    ExecBoxs : QWidget @0x76448c1ce0  [geo=135,61 770x380 hidden]
+    MediaBoxs : QWidget @0x7645a9d800  [geo=135,61 770x380 hidden]
+    FXEditBoxs : QWidget @0x7644c09200  [geo=135,61 770x380 hidden]
+    ProgBoxs : QWidget @0x7645a84600  [geo=135,61 770x380 hidden]
+    LineBoxs : QWidget @0x7645a64000  [geo=135,61 770x380 hidden]
+    MediaBoxs : QWidget @0x7645aa6400  [geo=135,61 770x380 hidden]
+    OutputBoxs : QWidget @0x7644d33000  [geo=135,61 770x380 hidden]
+    OutputBoxs : QWidget @0x7644d33600  [geo=135,61 770x380 hidden]
+    NetBoxs : QWidget @0x7645346300  [geo=135,61 770x380 hidden]
+    Boxs : QWidget @0x7644d36b20  [geo=135,61 770x380 hidden]
+    ExecBoxs : QWidget @0x76448c2220  [geo=135,61 770x380 hidden]
+    ExecBoxs : QWidget @0x76448c2300  [geo=135,61 770x380 hidden]
+    Boxs : QWidget @0x7644d36bc0  [geo=135,61 770x380 hidden]
+    GroupBoxs : QWidget @0x76449fc1c0  [geo=135,61 770x380 hidden]
+    GroupBoxs : QWidget @0x76449fc8c0  [geo=135,61 770x380 hidden]
+    LayoutBoxs : QWidget @0x7644c09140  [geo=135,61 770x380 hidden]
+    ExecBoxs : QWidget @0x76448c23e0  [geo=135,61 770x380 hidden]
+    RDMBoxs : QWidget @0x7644d36c60  [geo=135,61 770x380 hidden]
+    HelpBoxs : QWidget @0x76450c0a00  [geo=135,61 770x380 hidden]
+    BeamBoxs : QWidget @0x7644d08780  [geo=520,251 385x190 visible]
+    ColBoxs : QWidget @0x7644c092c0  [geo=135,251 385x190 visible]
+    PosBoxs : QWidget @0x764513a7c0  [geo=520,61 385x190 visible]
+    GroupBoxs : QWidget @0x76449fc7e0  [geo=135,61 385x190 visible]
+    ControlBoxs : QWidget @0x76448356c0  [geo=135,61 770x380 visible]
+QMenu @0x76458404e0  [geo=0,0 100x30 hidden WINDOW title="Help"]
+  QAction @0x76450be4b0  [text="Help" submenu]
+QMenu @0x7645840150  [geo=0,0 100x30 hidden WINDOW title="&File"]
+  QAction @0x76450be3e0  [text="&File" submenu]
+  QAction @0x7644c5f820  [separator]
+  QAction @0x7644c5f7c0  [separator]
+  QAction @0x7644c5f720  [separator]
+QMenu @0x7645840420  [geo=0,0 100x30 hidden WINDOW title="Visualiser"]
+  QAction @0x76450be490  [text="Visualiser" submenu]
+QMenuBar @0x76448546c0  [geo=0,0 640x480 hidden WINDOW]
+  QToolButton #qt_menubar_ext_button @0x76458400f0  [geo=0,0 100x30 hidden text=""]
+  QMenu @0x76458401b0  [geo=0,0 100x30 hidden WINDOW title="Edit"]
+    QAction @0x76450be430  [text="Edit" submenu]
+    QAction @0x7644c5f6c0  [separator]
+    QAction @0x7644c5f630  [separator]
+    QAction @0x7644c5f5f0  [separator]
+  QMenu @0x7645840480  [geo=0,0 100x30 hidden WINDOW title="Panel"]
+    QAction @0x76450be4a0  [text="Panel" submenu]
+    QAction @0x764494c600  [separator]
+    QAction @0x764494c620  [separator]
+    QAction @0x764494c6e0  [separator]
+    QAction @0x764494c790  [separator]
+
+== QWindows (not already listed)
+QWidgetWindow #MQMainWindowClassWindow @0x7644d3cd20  [geo=10,35 1280x768 visible title="MagicQ PC (Demo Mode)" surface=1]

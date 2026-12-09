@@ -1,0 +1,41 @@
+#pragma once
+#include <QByteArray>
+#include <QList>
+#include <QString>
+
+namespace magicplug::native {
+
+// Resolve + verify the MagicQ internals we use. Safe to call repeatedly.
+// Each binding is verified independently (64-byte signature at the slid address);
+// a binding that doesn't match is simply unavailable.
+bool init();
+QString status();
+
+enum class CmdResult { Ok, Disabled, Unavailable };
+
+// Run a ChamSys Remote Protocol string (e.g. "1A", "4,50I") through MagicQ's own
+// local entry point. Returns Disabled when MagicQ's remote-protocol feature is off
+// (e.g. MagicQ PC without a Wing). We never bypass that check. GUI thread only.
+CmdResult remoteCommand(const QByteArray &cmd);
+
+// Clear the programmer, the same internal calls MagicQ makes for CLEAR / "9H":
+// clear_programmer(0, 0) (full clear, with undo) then reset the display cache.
+// GUI thread only. Returns false if the binding is unavailable.
+bool clearProgrammer();
+
+// Selection + programmer values: the same internals MagicQ's 1H..6H handlers use, each
+// followed by MagicQ's "windows dirty" refresh. All GUI-thread only.
+// selectHeads returns how many heads in [from,to] exist (were (de)selected), -1 if unavailable.
+int selectHeads(int from, int to, bool select = true);
+bool deselectAll();
+bool selectGroup(int group);
+// Intensity of the selected heads in percent (0..100, whole percent like 5H).
+// fadeSec < 0 = MagicQ's default time.
+bool setIntensity(double percent, double fadeSec = -1);
+// Raw attribute (0..63) value (0..255) of the selected heads, like 6H.
+bool setAttribute(int attr, int value, double fadeSec = -1);
+
+// Head numbers (as shown in Patch) that exist in the loaded show, ascending.
+QList<int> patchedHeads();
+
+} // namespace magicplug::native
