@@ -24,7 +24,8 @@ event     {"event": "<name>", "data": {…}}
 | `playback.get` | `playback` (optional, 1..202) | `{playbacks: [{playback, active, level (0..100 %), cues, index, cue, text}, …]}`: playbacks with a cue stack or active; `index`/`cue`/`text` only while active |
 | `playback.go` | `playback` (1..10) | Go; activates the playback if it is off |
 | `playback.release` | `playback` (1..10) | release |
-| `playback.level` | `playback` (1..10), `level` (0..100 %) | fader level, like moving the fader. Own rate limit: 100/s, burst 120 |
+| `playback.level` | `playback` (1..10), `level` (0..100 %) | sets the playback level directly; the on-screen fader does **not** move (for plugin-driven effects). Own rate limit: 100/s, burst 120 (shared with `fader.move`) |
+| `fader.move` | `fader` (1..10), `level` (0..100 %) | `{position}`: moves the on-screen fader exactly like a drag (or a MIDI controller): MagicQ's pick-up applies, so the playback only follows once the fader passes its current level. Error 13 if the console is locked |
 | `playback.jump` | `playback` (1..10), `cue` (id as shown) or `index` (0-based) | go to that cue |
 | `selection.get` | none | `{heads: [101, 103, …]}`: selected head numbers in selection order |
 | `selection.add` / `selection.remove` | `from`, `to` (head numbers as in Patch, inclusive, ≤4096 per call) | `{matched}`: how many of those heads exist (same internals as `1H`/`2H`) |
@@ -71,6 +72,17 @@ react to tags like `@rain start`. Checked every 10 ms while subscribed, because 
 
 ### Event `playback.released`
 `{"event":"playback.released","data":{"playback":1}}`
+
+### Development helpers
+| method | params | result |
+|---|---|---|
+| `ui.screenshot` | none | `{path}`: PNG of MagicQ's main window in `~/Library/Application Support/magicplug/screenshots/` |
+| `plugins.list` | none | `{plugins: [{name, version, status, running, enabled}]}` |
+| `plugins.start` / `plugins.stop` / `plugins.restart` | `name` | control one plugin (a plugin may restart itself; the reply comes first) |
+| `plugins.reload` | none | stop all plugins, re-read the plugins folder, start the enabled ones (reply comes first) |
+
+Changing a plugin never needs a MagicQ restart: run `tools/install-go-plugins.sh`, then `mqctl reload`.
+Only changes to the magicplug core (the injected library) need a restart.
 
 ### Playback control limits
 Only playbacks **1..10** can be controlled (error 13 otherwise). MagicQ makes higher playback numbers available

@@ -114,10 +114,23 @@ Binding g_pbGoToCue{"pb_go_to_cue", 0x1006df478,
     "f85fbca9f65701a9f44f02a9fd7b03a9fdc30091169a0090d6c23591c85a60f8"
     "881000b4093140793f00096b22100054f40303aaf50302aaf30300aa01690479"};
 
+// The on-screen fader panel emulates console hardware. Dragging fader f to pos (0..255) does:
+//   panel_set_fader(f, pos)    DAT_101e51946[f] = pos, redraws that fader item
+//   panel_fader_input(f, pos)  queues the 3-byte "fader moved" message in the front-panel input
+//                              ring buffer; MagicQ's main loop handles it like a hardware fader
+//                              (console lock, pick-up via fader_moved, …)
+Binding g_panelSetFader{"panel_set_fader", 0x1004e181c,
+    "1ff00071e803005488cb0090081925910159207868cb009008695e79083d0012"
+    "1f21007100184c7a0499467aa002005468cb009008394fb91f0500712b020054"};
+
+Binding g_panelFaderInput{"panel_fader_input", 0x100657b18,
+    "fc6fbaa9fa6701a9f85f02a9f65703a9f44f04a9fd7b05a9fd430191f30301aa"
+    "f40300aa68890090089d2991290019320901003909781f53291c073329011932"};
+
 Binding *const kBindings[] = {&g_remoteExecLocal, &g_clearProgrammer, &g_resetProgCache, &g_selectHead,
                               &g_deselectHead, &g_deselectAll, &g_selectGroup, &g_markWindowsDirty,
                               &g_timingInit, &g_setAttr, &g_pbActivate, &g_pbGo, &g_pbRelease,
-                              &g_pbSetLevel, &g_pbFaderFeedback, &g_pbGoToCue};
+                              &g_pbSetLevel, &g_pbFaderFeedback, &g_pbGoToCue, &g_panelSetFader, &g_panelFaderInput};
 
 // percent (0..100) -> intensity value, MagicQ's own table (used by 5H)
 constexpr uint64_t kPercentTable = 0x101e28989;
@@ -405,6 +418,12 @@ namespace {
 constexpr uint64_t kPbLevel = 0x101a19930, kPbActive = 0x101a19ac4, kPbCue = 0x101a19c58, kPbGo = 0x101a1a114,
                    kPbStacks = 0x101a1fd70;
 constexpr uint64_t kCueEntrySize = 0x70;
+// Fader state: 0xca entries of 0x28 bytes at 0x102431858. +0 position (0..255), +4 level it
+// controls, +8 pick-up state (bit0 matched, bit1 above), +0xc assignment type, +0x10 target.
+constexpr uint64_t kFaders = 0x102431858;
+constexpr uint64_t kConsoleLocked = 0x101c334aa;
+constexpr uint64_t kPanelFaderPos = 0x101e51946; // uint16[0x3d], on-screen fader positions 0..255
+constexpr uint64_t kFaderEntrySize = 0x28;
 }
 
 bool readPlaybackFrame(PlaybackFrame *f)
@@ -508,6 +527,30 @@ PbResult playbackJump(int pb1, int cueIndex)
     return PbResult::Ok;
 }
 
+PbResult faderMove(int fader1, double percent)
+{
+    if (fader1 < 1 || fader1 > kControllablePlaybacks) return PbResult::NotAllowed;
+    if (!ready({&g_panelSetFader, &g_panelFaderInput}, "faderMove") || !onGuiThread("faderMove"))
+        return PbResult::Unavailable;
+    uint8_t locked = 0; // MagicQ also refuses it ("Console is locked"); answer the plugin clearly
+    if (rd(kConsoleLocked + uint64_t(g_slide), &locked) && locked) return PbResult::Locked;
+    const uint32_t pos = uint32_t(qRound(qBound(0.0, percent, 100.0) * 255.0 / 100.0));
+    // Exactly what a drag on the on-screen fader does.
+    fn<void (*)(uint32_t, uint16_t)>(g_panelSetFader)(uint32_t(fader1 - 1), uint16_t(pos));
+    fn<void (*)(uint32_t, uint32_t)>(g_panelFaderInput)(uint32_t(fader1 - 1), pos);
+    return PbResult::Ok;
+}
+
+int faderPosition(int fader1)
+{
+    uint32_t pos = 0;
+    if (fader1 < 1 || fader1 > kControllablePlaybacks || !init() || !g_panelSetFader.fn) return -1;
+    uint16_t panel = 0; // on-screen position written by panel_set_fader / drags
+    if (!rd(kPanelFaderPos + uint64_t(g_slide) + uint64_t(fader1 - 1) * 2, &panel)) return -1;
+    pos = panel;
+    return qRound(qMin(pos, 255u) * 100.0 / 255.0);
+}
+
 int cueIndexById(int pb1, double id)
 {
     const int pb = pb1 - 1;
@@ -537,6 +580,8 @@ PbResult playbackRelease(int) { return PbResult::Unavailable; }
 PbResult playbackLevel(int, double) { return PbResult::Unavailable; }
 PbResult playbackJump(int, int) { return PbResult::Unavailable; }
 int cueIndexById(int, double) { return -1; }
+PbResult faderMove(int, double) { return PbResult::Unavailable; }
+int faderPosition(int) { return -1; }
 bool readPlaybackFrame(PlaybackFrame *f) { f->ok = false; return false; }
 CueInfo cueInfo(int, int) { return {}; }
 QByteArray debugRead(uint64_t, bool, qint64, int, QString *err) { *err = QStringLiteral("unsupported"); return {}; }

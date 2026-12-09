@@ -252,4 +252,51 @@ void start()
     scan();
 }
 
+namespace {
+Plugin *find(const QString &name)
+{
+    for (Plugin *m : std::as_const(g_plugins))
+        if (m->name == name) return m;
+    return nullptr;
+}
+}
+
+QJsonArray list()
+{
+    QJsonArray out;
+    for (const Plugin *m : std::as_const(g_plugins))
+        out << QJsonObject{{QStringLiteral("name"), m->name}, {QStringLiteral("version"), m->version},
+                           {QStringLiteral("status"), statusText(m)}, {QStringLiteral("running"), running(m)},
+                           {QStringLiteral("enabled"), enabled(m)}};
+    return out;
+}
+
+bool control(const QString &name, const QString &action, QString *err)
+{
+    Plugin *m = find(name);
+    if (!m) { *err = QStringLiteral("no plugin named \"%1\"").arg(name); return false; }
+    if (action == QLatin1String("stop")) {
+        stop(m);
+        m->lastExit = QStringLiteral("stopped");
+    } else if (action == QLatin1String("start") || action == QLatin1String("restart")) {
+        if (!enabled(m)) { *err = QStringLiteral("plugin is disabled"); return false; }
+        if (action == QLatin1String("restart")) stop(m);
+        else if (running(m)) return true;
+        m->failures = 0;
+        launch(m);
+    } else {
+        *err = QStringLiteral("action must be start, stop or restart");
+        return false;
+    }
+    log(QStringLiteral("plugins: %1 %2 (via socket)").arg(action, name));
+    return true;
+}
+
+void reload()
+{
+    log(QStringLiteral("plugins: reloading (via socket)"));
+    unloadAll();
+    scan();
+}
+
 } // namespace magicplug::plugins

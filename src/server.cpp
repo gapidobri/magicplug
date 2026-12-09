@@ -179,6 +179,7 @@ QString pbError(native::PbResult r)
     case native::PbResult::NoStack: return QStringLiteral("playback has no cue stack");
     case native::PbResult::NotActive: return QStringLiteral("playback is not active");
     case native::PbResult::BadCue: return QStringLiteral("no such cue in this stack");
+    case native::PbResult::Locked: return QStringLiteral("console is locked");
     default: return native::status();
     }
 }
@@ -237,7 +238,8 @@ void handle(Client *c, const QByteArray &line)
                                                    QStringLiteral("selection.add"), QStringLiteral("selection.remove"),
                                                    QStringLiteral("selection.clear"), QStringLiteral("selection.group"),
                                                    QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"), QStringLiteral("playback.get"), QStringLiteral("playback.go"), QStringLiteral("playback.release"),
-                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"),
+                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("plugins.list"),
+                                                   QStringLiteral("plugins.start"), QStringLiteral("plugins.stop"), QStringLiteral("plugins.restart"), QStringLiteral("plugins.reload"),
                                                    QStringLiteral("subscribe"), QStringLiteral("unsubscribe"),
                                                    QStringLiteral("menu.add"), QStringLiteral("menu.remove"),
                                                    QStringLiteral("log"), QStringLiteral("ping")}},
@@ -298,6 +300,48 @@ void handle(Client *c, const QByteArray &line)
                                 {QStringLiteral("personality"), h.personality}, {QStringLiteral("channels"), h.channels}};
         return reply(c, id, QJsonObject{{QStringLiteral("heads"), list}});
     }
+    // ---- development helpers: screenshots and plugin control ----
+    if (method == QLatin1String("ui.screenshot")) {
+        QString err;
+        const QString path = takeScreenshot(&err);
+        if (path.isEmpty()) return fail(c, id, Unavailable, err);
+        return reply(c, id, QJsonObject{{QStringLiteral("path"), path}});
+    }
+    if (method == QLatin1String("plugins.list"))
+        return reply(c, id, QJsonObject{{QStringLiteral("plugins"), plugins::list()}});
+    if (method == QLatin1String("plugins.reload")) {
+        // Deferred: reloading may stop the caller itself; answer first.
+        QTimer::singleShot(0, g_server, [] { plugins::reload(); });
+        return reply(c, id, QJsonObject{});
+    }
+    if (method == QLatin1String("plugins.start") || method == QLatin1String("plugins.stop")
+        || method == QLatin1String("plugins.restart")) {
+        const QString name = p.value(QStringLiteral("name")).toString();
+        const QString action = method.mid(8);
+        if (name.isEmpty()) return fail(c, id, InvalidParams, QStringLiteral("need name"));
+        if (name == c->plugin) { // stopping yourself: reply first, act after
+            QTimer::singleShot(0, g_server, [name, action] { QString e; plugins::control(name, action, &e); });
+            return reply(c, id, QJsonObject{});
+        }
+        QString err;
+        if (!plugins::control(name, action, &err)) return fail(c, id, InvalidParams, err);
+        return reply(c, id, QJsonObject{});
+    }
+
+    if (method == QLatin1String("fader.move")) {
+        const int fader = p.value(QStringLiteral("fader")).toInt(0);
+        const QJsonValue lv = p.value(QStringLiteral("level"));
+        if (!lv.isDouble() || lv.toDouble() < 0 || lv.toDouble() > 100)
+            return fail(c, id, InvalidParams, QStringLiteral("level: 0..100 (percent)"));
+        if (!takeLevelToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many level updates per second"));
+        const native::PbResult r = native::faderMove(fader, lv.toDouble());
+        if (r == native::PbResult::NotAllowed)
+            return fail(c, id, NotPermitted, QStringLiteral("only faders 1..%1 can be moved").arg(native::kControllablePlaybacks));
+        if (r == native::PbResult::Locked) return fail(c, id, NotPermitted, pbError(r));
+        if (r != native::PbResult::Ok) return fail(c, id, Unavailable, native::status());
+        return reply(c, id, QJsonObject{{QStringLiteral("position"), native::faderPosition(fader)}});
+    }
+
     // ---- playback control (1..kControllablePlaybacks) ----
     if (method.startsWith(QLatin1String("playback.")) && method != QLatin1String("playback.get")) {
         const int pb = p.value(QStringLiteral("playback")).toInt(0);

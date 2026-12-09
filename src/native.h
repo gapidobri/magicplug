@@ -71,12 +71,18 @@ CueInfo cueInfo(int pb, int cueIndex);
 // Only playbacks 1..10 can be controlled: those are always available in MagicQ PC; higher
 // numbers depend on MagicQ's licence/hardware checks, which we don't call or copy.
 constexpr int kControllablePlaybacks = 10;
-enum class PbResult { Ok, Unavailable, NotAllowed, NoStack, NotActive, BadCue };
+enum class PbResult { Ok, Unavailable, NotAllowed, NoStack, NotActive, BadCue, Locked };
 PbResult playbackGo(int pb);                    // Go; activates an inactive playback
 PbResult playbackRelease(int pb);
 PbResult playbackLevel(int pb, double percent); // fader level 0..100
 PbResult playbackJump(int pb, int cueIndex);    // go to cue by 0-based position
 int cueIndexById(int pb, double cueId);         // -1 if not found
+
+// Move on-screen fader 1..10 like a physical (non-motorised) fader, e.g. from a MIDI controller.
+// MagicQ's pick-up applies: the playback only follows once the fader passes its current level.
+// playbackLevel() is the other way: it sets the level and leaves the fader where it is.
+PbResult faderMove(int fader, double percent);
+int faderPosition(int fader); // 0..100 %, -1 if unavailable
 
 // DEBUG ONLY: only works when MagicQ runs with MAGICPLUG_DEBUG=1.
 QByteArray debugRead(uint64_t base, bool deref, qint64 offset, int len, QString *err);

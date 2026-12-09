@@ -7,8 +7,13 @@
 //	mqctl cues             print every cue Go / release live
 //	mqctl go 1             Go on playback 1 (1..10)
 //	mqctl rel 1            release playback 1
-//	mqctl level 1 50       playback 1 fader to 50%
+//	mqctl level 1 50       playback 1 level to 50% (fader stays)
+//	mqctl fader 1 50       move on-screen fader 1 to 50% (pick-up applies)
 //	mqctl jump 1 3         playback 1 to cue 3
+//	mqctl shot             screenshot of MagicQ, prints the PNG path
+//	mqctl plugins          list plugins
+//	mqctl plugin restart pulse   start|stop|restart a plugin
+//	mqctl reload           re-scan the plugins folder (after installing/updating a plugin)
 //	mqctl select 1 4       select heads 1..4 (head numbers as in Patch)
 //	mqctl deselect 2       deselect head 2
 //	mqctl group 3          select group 3
@@ -98,6 +103,31 @@ func main() {
 		err = c.PlaybackRelease(int(num(a, 1, 0)))
 	case "level":
 		err = c.PlaybackLevel(int(num(a, 1, 0)), num(a, 2, -1))
+	case "fader":
+		var pos int
+		if pos, err = c.FaderMove(int(num(a, 1, 0)), num(a, 2, -1)); err == nil {
+			fmt.Printf("fader %d at %d%%\n", int(num(a, 1, 0)), pos)
+		}
+	case "shot":
+		var path string
+		if path, err = c.Screenshot(); err == nil {
+			fmt.Println(path)
+		}
+	case "plugins":
+		var ps []magicplug.PluginInfo
+		if ps, err = c.Plugins(); err == nil {
+			for _, p := range ps {
+				fmt.Printf("%-16s %-8s %s\n", p.Name, p.Version, p.Status)
+			}
+		}
+	case "plugin":
+		if len(a) < 3 {
+			err = fmt.Errorf("usage: mqctl plugin start|stop|restart <name>")
+		} else {
+			err = c.PluginControl(a[2], a[1])
+		}
+	case "reload":
+		err = c.ReloadPlugins()
 	case "jump":
 		err = c.PlaybackJump(int(num(a, 1, 0)), num(a, 2, -1))
 	case "cues":

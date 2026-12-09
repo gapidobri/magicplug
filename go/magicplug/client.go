@@ -203,16 +203,57 @@ func (c *Client) PlaybackRelease(pb int) error {
 	return c.Call("playback.release", map[string]any{"playback": pb}, nil)
 }
 
-// PlaybackLevel sets the fader level (0..100 %) of playback pb (1..10), like moving the fader.
-// Up to 100 updates/s are allowed, so it can drive effects.
+// PlaybackLevel sets the level (0..100 %) of playback pb (1..10) directly. The on-screen fader
+// does not move (MagicQ PC treats it as non-motorised); use it for effects driven by a plugin.
+// Up to 100 updates/s are allowed (shared with FaderMove).
 func (c *Client) PlaybackLevel(pb int, percent float64) error {
 	return c.Call("playback.level", map[string]any{"playback": pb, "level": percent}, nil)
+}
+
+// FaderMove moves on-screen fader 1..10 to percent (0..100), like a physical fader, e.g. from
+// a MIDI controller. MagicQ's pick-up applies: the playback only follows once the fader has
+// passed its current level. Returns the fader position afterwards (0..100).
+func (c *Client) FaderMove(fader int, percent float64) (int, error) {
+	var r struct{ Position int }
+	err := c.Call("fader.move", map[string]any{"fader": fader, "level": percent}, &r)
+	return r.Position, err
 }
 
 // PlaybackJump goes to the cue with the given id (as shown, e.g. 2 or 2.5) on playback pb (1..10).
 func (c *Client) PlaybackJump(pb int, cue float64) error {
 	return c.Call("playback.jump", map[string]any{"playback": pb, "cue": cue}, nil)
 }
+
+// Screenshot saves MagicQ's main window as a PNG and returns the file path.
+func (c *Client) Screenshot() (string, error) {
+	var r struct{ Path string }
+	err := c.Call("ui.screenshot", nil, &r)
+	return r.Path, err
+}
+
+// PluginInfo describes an installed plugin.
+type PluginInfo struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Status  string `json:"status"`
+	Running bool   `json:"running"`
+	Enabled bool   `json:"enabled"`
+}
+
+// Plugins lists installed plugins.
+func (c *Client) Plugins() ([]PluginInfo, error) {
+	var r struct{ Plugins []PluginInfo }
+	err := c.Call("plugins.list", nil, &r)
+	return r.Plugins, err
+}
+
+// PluginControl starts, stops or restarts the named plugin ("start", "stop", "restart").
+func (c *Client) PluginControl(name, action string) error {
+	return c.Call("plugins."+action, map[string]any{"name": name}, nil)
+}
+
+// ReloadPlugins stops all plugins, re-reads the plugins folder and starts the enabled ones.
+func (c *Client) ReloadPlugins() error { return c.Call("plugins.reload", nil, nil) }
 
 // CueGo is sent when a playback goes to a cue (Go, activation, or a jump).
 type CueGo struct {

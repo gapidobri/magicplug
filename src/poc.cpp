@@ -16,6 +16,9 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QTimer>
+#include <QPixmap>
+#include <QDir>
+#include <QDateTime>
 #include <QWidget>
 
 namespace magicplug {
@@ -209,6 +212,25 @@ void tryInstall(int attempt)
 } // namespace
 
 QMenu *pluginMenu() { return g_pluginMenu; }
+
+void repaintPanel()
+{
+    if (g_panel) g_panel->update();
+    if (g_mainWindow) g_mainWindow->update();
+}
+
+QString takeScreenshot(QString *err)
+{
+    if (!g_mainWindow) { *err = QStringLiteral("MagicQ window not found yet"); return {}; }
+    const QString dir = baseDir() + QStringLiteral("/screenshots");
+    QDir().mkpath(dir);
+    const QString path = dir + QStringLiteral("/magicq-%1.png")
+                                   .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz")));
+    const QPixmap pm = g_mainWindow->grab();
+    if (pm.isNull() || !pm.save(path, "PNG")) { *err = QStringLiteral("could not grab or save the window"); return {}; }
+    log(QStringLiteral("screenshot -> %1").arg(path));
+    return path;
+}
 QAction *pluginItemAnchor() { return g_pluginItemAnchor; }
 
 void installPoc()
