@@ -1,5 +1,6 @@
 #pragma once
 #include <QByteArray>
+#include <cstdint>
 #include <QList>
 #include <QString>
 
@@ -46,6 +47,25 @@ QList<HeadInfo> heads();        // all patched heads, ascending by number
 QList<int> patchedHeads();      // just the numbers
 // Selected heads in selection order (each head once). *ok=false if unreadable.
 QList<int> selectedHeads(bool *ok = nullptr);
+
+// ---- playbacks (read-only) ----
+constexpr int kPlaybacks = 202; // playback index 0 = PB1
+struct PlaybackFrame {
+    int16_t level[kPlaybacks];  // 0..256 (256 = 100%)
+    int16_t active[kPlaybacks];
+    int16_t cue[kPlaybacks];    // current cue index in the stack (0-based)
+    int16_t go[kPlaybacks];     // 1 for one frame after a Go / activation
+    bool ok = false;
+};
+bool readPlaybackFrame(PlaybackFrame *f); // a few static arrays, cheap
+struct CueInfo {
+    bool ok = false;  // playback has a cue stack
+    int count = 0;    // cues in the stack
+    int index = -1;   // -1 if cueIndex was out of range
+    double id = 0;    // cue id as shown (1, 1.5, …)
+    QString text;     // the cue's Text column
+};
+CueInfo cueInfo(int pb, int cueIndex);
 
 // DEBUG ONLY: only works when MagicQ runs with MAGICPLUG_DEBUG=1.
 QByteArray debugRead(uint64_t base, bool deref, qint64 offset, int len, QString *err);

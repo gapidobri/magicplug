@@ -369,6 +369,44 @@ QList<int> selectedHeads(bool *ok)
     return out;
 }
 
+// ---- playbacks / cue stacks (see re/NOTES.md "Playbacks") ----------------------------
+namespace {
+constexpr uint64_t kPbLevel = 0x101a19930, kPbActive = 0x101a19ac4, kPbCue = 0x101a19c58, kPbGo = 0x101a1a114,
+                   kPbStacks = 0x101a1fd70;
+constexpr uint64_t kCueEntrySize = 0x70;
+}
+
+bool readPlaybackFrame(PlaybackFrame *f)
+{
+    f->ok = false;
+    if (!init() || !g_selectHead.fn) return false; // only on the verified build
+    const uint64_t s = uint64_t(g_slide);
+    f->ok = safeRead(kPbLevel + s, f->level, sizeof f->level) && safeRead(kPbActive + s, f->active, sizeof f->active)
+            && safeRead(kPbCue + s, f->cue, sizeof f->cue) && safeRead(kPbGo + s, f->go, sizeof f->go);
+    return f->ok;
+}
+
+CueInfo cueInfo(int pb, int cueIndex)
+{
+    CueInfo ci;
+    if (pb < 0 || pb >= kPlaybacks || !init() || !g_selectHead.fn) return ci;
+    uint64_t stack = 0, cues = 0;
+    uint16_t count = 0;
+    if (!rd(kPbStacks + uint64_t(g_slide) + uint64_t(pb) * 8, &stack) || !stack) return ci;
+    if (!rd(stack + 0x08, &cues) || !rd(stack + 0x18, &count) || !cues) return ci;
+    ci.count = count;
+    ci.ok = true;
+    if (cueIndex < 0 || cueIndex >= count) return ci;
+    uint8_t e[kCueEntrySize];
+    if (!safeRead(cues + uint64_t(cueIndex) * kCueEntrySize, e, sizeof e)) return ci;
+    float id;
+    memcpy(&id, e, sizeof id);
+    ci.index = cueIndex;
+    ci.id = double(id);
+    ci.text = QString::fromUtf8(reinterpret_cast<const char *>(e + 4), qstrnlen(reinterpret_cast<const char *>(e + 4), 16)).trimmed();
+    return ci;
+}
+
 // DEBUG ONLY (MAGICPLUG_DEBUG=1): safe read of MagicQ memory for reverse engineering.
 // base = unslid static address; deref = read the pointer stored there first; then + offset.
 QByteArray debugRead(uint64_t base, bool deref, qint64 offset, int len, QString *err)
@@ -384,6 +422,8 @@ QByteArray debugRead(uint64_t base, bool deref, qint64 offset, int len, QString 
     return buf;
 }
 #else
+bool readPlaybackFrame(PlaybackFrame *f) { f->ok = false; return false; }
+CueInfo cueInfo(int, int) { return {}; }
 QByteArray debugRead(uint64_t, bool, qint64, int, QString *err) { *err = QStringLiteral("unsupported"); return {}; }
 QList<HeadInfo> heads() { return {}; }
 QList<int> patchedHeads() { return {}; }

@@ -175,6 +175,53 @@ func (c *Client) OnSelectionChanged(fn func(heads []int)) error {
 	})
 }
 
+// Playback is a playback's state. Cue/Text/Index are only set while it is active.
+type Playback struct {
+	Playback int     `json:"playback"` // 1..202
+	Active   bool    `json:"active"`
+	Level    int     `json:"level"` // 0..100 %
+	Index    int     `json:"index"` // current cue, 0-based position in the stack
+	Cue      float64 `json:"cue"`   // cue id as shown, e.g. 1 or 1.5
+	Text     string  `json:"text"`  // the cue's Text column
+	Cues     int     `json:"cues"`  // cues in the stack
+}
+
+// Playbacks returns all playbacks that have a cue stack or are active.
+func (c *Client) Playbacks() ([]Playback, error) {
+	var r struct{ Playbacks []Playback }
+	err := c.Call("playback.get", nil, &r)
+	return r.Playbacks, err
+}
+
+// CueGo is sent when a playback goes to a cue (Go, activation, or a jump).
+type CueGo struct {
+	Playback int     `json:"playback"`
+	Index    int     `json:"index"`
+	Cue      float64 `json:"cue"`
+	Text     string  `json:"text"`
+	Cues     int     `json:"cues"`
+}
+
+// OnCueGo calls fn every time a playback goes to a cue, including a Go back to the same cue.
+func (c *Client) OnCueGo(fn func(CueGo)) error {
+	return c.On("cue.go", func(raw json.RawMessage) {
+		var e CueGo
+		if json.Unmarshal(raw, &e) == nil {
+			fn(e)
+		}
+	})
+}
+
+// OnPlaybackReleased calls fn with the playback number when a playback is released.
+func (c *Client) OnPlaybackReleased(fn func(playback int)) error {
+	return c.On("playback.released", func(raw json.RawMessage) {
+		var e struct{ Playback int }
+		if json.Unmarshal(raw, &e) == nil {
+			fn(e.Playback)
+		}
+	})
+}
+
 // SelectHeads adds heads from..to (inclusive) to the selection. Returns how many exist.
 func (c *Client) SelectHeads(from, to int) (int, error) {
 	var r struct{ Matched int }

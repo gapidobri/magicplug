@@ -3,6 +3,8 @@
 //	mqctl heads            list heads (number, name, personality, channels)
 //	mqctl sel              print the current selection
 //	mqctl watch            print the selection whenever it changes
+//	mqctl pb               playback states
+//	mqctl cues             print every cue Go / release live
 //	mqctl select 1 4       select heads 1..4 (head numbers as in Patch)
 //	mqctl deselect 2       deselect head 2
 //	mqctl group 3          select group 3
@@ -74,6 +76,28 @@ func main() {
 		var hs []int
 		if hs, err = c.Selection(); err == nil {
 			fmt.Println(hs)
+		}
+	case "pb":
+		var ps []magicplug.Playback
+		if ps, err = c.Playbacks(); err == nil {
+			for _, pb := range ps {
+				if pb.Active {
+					fmt.Printf("PB%-3d active %3d%%  cue %g/%d (index %d) %q\n", pb.Playback, pb.Level, pb.Cue, pb.Cues, pb.Index, pb.Text)
+				} else {
+					fmt.Printf("PB%-3d off           %d cue(s)\n", pb.Playback, pb.Cues)
+				}
+			}
+		}
+	case "cues":
+		err = c.OnCueGo(func(e magicplug.CueGo) {
+			fmt.Printf("PB%d go -> cue %g %q (index %d of %d)\n", e.Playback, e.Cue, e.Text, e.Index, e.Cues)
+		})
+		if err == nil {
+			err = c.OnPlaybackReleased(func(pb int) { fmt.Printf("PB%d released\n", pb) })
+		}
+		if err == nil {
+			fmt.Println("watching cues (Ctrl+C to stop)")
+			err = c.Wait()
 		}
 	case "watch":
 		if err = c.OnSelectionChanged(func(hs []int) { fmt.Println("selection:", hs) }); err == nil {

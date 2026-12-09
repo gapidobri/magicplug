@@ -24,6 +24,8 @@
 namespace magicplug::server {
 namespace {
 void pollSelection();
+void pollPlaybacks();
+QJsonObject cueJson(int pb, int index);
 
 constexpr int kApiVersion = 1;
 constexpr qsizetype kMaxLine = 64 * 1024;          // bytes per request line
@@ -211,7 +213,7 @@ void handle(Client *c, const QByteArray &line)
                                                    QStringLiteral("programmer.intensity"), QStringLiteral("programmer.attribute"),
                                                    QStringLiteral("selection.add"), QStringLiteral("selection.remove"),
                                                    QStringLiteral("selection.clear"), QStringLiteral("selection.group"),
-                                                   QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"),
+                                                   QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"), QStringLiteral("playback.get"),
                                                    QStringLiteral("subscribe"), QStringLiteral("unsubscribe"),
                                                    QStringLiteral("menu.add"), QStringLiteral("menu.remove"),
                                                    QStringLiteral("log"), QStringLiteral("ping")}},
@@ -271,6 +273,23 @@ void handle(Client *c, const QByteArray &line)
             list << QJsonObject{{QStringLiteral("number"), h.number}, {QStringLiteral("name"), h.name},
                                 {QStringLiteral("personality"), h.personality}, {QStringLiteral("channels"), h.channels}};
         return reply(c, id, QJsonObject{{QStringLiteral("heads"), list}});
+    }
+    if (method == QLatin1String("playback.get")) {
+        native::PlaybackFrame f;
+        if (!native::readPlaybackFrame(&f)) return fail(c, id, Unavailable, native::status());
+        const int only = p.value(QStringLiteral("playback")).toInt(0);
+        if (only < 0 || only > native::kPlaybacks) return fail(c, id, InvalidParams, QStringLiteral("playback: 1..202"));
+        QJsonArray list;
+        for (int pb = 0; pb < native::kPlaybacks; ++pb) {
+            if (only && pb != only - 1) continue;
+            QJsonObject o = cueJson(pb, f.cue[pb]);
+            if (!only && !f.active[pb] && o.value(QStringLiteral("cues")).toInt() == 0) continue;
+            o.insert(QStringLiteral("active"), f.active[pb] != 0);
+            o.insert(QStringLiteral("level"), qRound(qBound(0, int(f.level[pb]), 256) * 100.0 / 256.0));
+            if (!f.active[pb]) { o.remove(QStringLiteral("index")); o.remove(QStringLiteral("cue")); o.remove(QStringLiteral("text")); }
+            list << o;
+        }
+        return reply(c, id, QJsonObject{{QStringLiteral("playbacks"), list}});
     }
     if (method == QLatin1String("selection.get")) {
         bool ok = false;
@@ -432,6 +451,52 @@ void start()
     auto poll = new QTimer(g_server);
     QObject::connect(poll, &QTimer::timeout, g_server, pollSelection);
     poll->start(250);
+    auto pbPoll = new QTimer(g_server);
+    pbPoll->setTimerType(Qt::PreciseTimer);
+    QObject::connect(pbPoll, &QTimer::timeout, g_server, pollPlaybacks);
+    pbPoll->start(10);
+}
+
+namespace {
+QJsonObject cueJson(int pb, int index)
+{
+    const native::CueInfo ci = native::cueInfo(pb, index);
+    QJsonObject o{{QStringLiteral("playback"), pb + 1}, {QStringLiteral("index"), index}};
+    if (ci.index >= 0) {
+        o.insert(QStringLiteral("cue"), ci.id);
+        o.insert(QStringLiteral("text"), ci.text);
+    }
+    o.insert(QStringLiteral("cues"), ci.count);
+    return o;
+}
+
+bool anySubscribed(std::initializer_list<const char *> events)
+{
+    for (Client *c : std::as_const(g_clients))
+        for (const char *e : events)
+            if (c->subs.contains(QLatin1String(e))) return true;
+    return false;
+}
+
+// Every 10 ms while subscribed: MagicQ's Go flag is set for a single ~30 ms frame.
+void pollPlaybacks()
+{
+    static native::PlaybackFrame prev;
+    static bool havePrev = false;
+    if (!anySubscribed({"cue.go", "playback.released"})) { havePrev = false; return; }
+    native::PlaybackFrame f;
+    if (!native::readPlaybackFrame(&f)) return;
+    if (havePrev) {
+        for (int pb = 0; pb < native::kPlaybacks; ++pb) {
+            const bool was = prev.active[pb] != 0, is = f.active[pb] != 0;
+            const bool went = is && ((f.go[pb] && !prev.go[pb]) || f.cue[pb] != prev.cue[pb] || !was);
+            if (went) emitEvent(QStringLiteral("cue.go"), cueJson(pb, f.cue[pb]));
+            if (was && !is) emitEvent(QStringLiteral("playback.released"), QJsonObject{{QStringLiteral("playback"), pb + 1}});
+        }
+    }
+    prev = f;
+    havePrev = true;
+}
 }
 
 namespace {

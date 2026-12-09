@@ -21,6 +21,7 @@ event     {"event": "<name>", "data": {…}}
 | `log` | `msg` | writes `[plugin] msg` to magicplug.log |
 | `programmer.clear` | none | clears the programmer (undoable, same internals as CLEAR / `9H`) |
 | `patch.heads` | none | `{heads: [{number, name, personality, channels}, …]}`: all patched heads, by head number (as in Patch) |
+| `playback.get` | `playback` (optional, 1..202) | `{playbacks: [{playback, active, level (0..100 %), cues, index, cue, text}, …]}`: playbacks with a cue stack or active; `index`/`cue`/`text` only while active |
 | `selection.get` | none | `{heads: [101, 103, …]}`: selected head numbers in selection order |
 | `selection.add` / `selection.remove` | `from`, `to` (head numbers as in Patch, inclusive, ≤4096 per call) | `{matched}`: how many of those heads exist (same internals as `1H`/`2H`) |
 | `selection.clear` | none | deselect all (`3H`) |
@@ -58,3 +59,11 @@ The first poll after subscribing only records a baseline, so call `selection.get
 Only when MagicQ was started with `MAGICPLUG_DEBUG=1` (for example `MAGICPLUG_DEBUG=1 tools/run-magicq.sh`).
 `{base:"0x…" (unslid address), deref, offset, len ≤ 65536}` → `{hex}`. Read-only, and safe on bad addresses.
 Otherwise it fails with error 13.
+
+### Event `cue.go`
+`{"event":"cue.go","data":{"playback":1,"index":1,"cue":2,"text":"beta","cues":3}}`: a playback went to a cue
+(Go, activation, or a jump), including a Go back to the same cue. `text` is the cue's Text column, so plugins can
+react to tags like `@rain start`. Checked every 10 ms while subscribed, because MagicQ's Go flag lasts one frame (~30 ms).
+
+### Event `playback.released`
+`{"event":"playback.released","data":{"playback":1}}`
