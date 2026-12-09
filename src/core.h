@@ -1,7 +1,10 @@
 #pragma once
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QSet>
 #include <QString>
+#include <QStringList>
+#include <sys/types.h>
 
 class QAction;
 class QMenu;
@@ -27,13 +30,41 @@ void start();
 QString socketPath();
 // Broadcast an event to every plugin subscribed to `name`.
 void emitEvent(const QString &name, const QJsonObject &data);
+// Send an event only to the connections of plugin `id` that subscribed to `name`.
+void emitEventTo(const QString &id, const QString &name, const QJsonObject &data);
+int apiVersion();
 }
 
-// Plugin manager (plugins.cpp): runs <baseDir>/plugins/<name>/manifest.json executables.
+// Plugin manager (plugins.cpp): runs <baseDir>/plugins/<id>/manifest.json executables.
 namespace plugins {
 void start();
-QJsonArray list();                                                   // [{name, version, status, running, enabled}]
-bool control(const QString &name, const QString &action, QString *err); // start | stop | restart
+QJsonArray list();                                                   // see plugins.list in docs/PROTOCOL.md
+bool control(const QString &id, const QString &action, QString *err); // start | stop | restart
 void reload();                                                       // stop all, re-scan the folder, start enabled
+void stopAll();
+bool safeMode();
+
+// Who is connecting: a plugin we launched (the peer process or one of its ancestors is that
+// plugin's process) or an outside tool run by the user (mqctl, selftest, the Manager).
+struct Identity {
+    QString id;         // plugin id, empty for outside tools
+    QSet<QString> perms; // granted permissions (plugins only)
+};
+Identity identify(pid_t peer);
+QStringList knownPermissions();
+
+// Settings: manifest "settings" schema + <baseDir>/settings/<id>.json.
+bool exists(const QString &id);
+QJsonObject settings(const QString &id);                                        // current values (defaults filled in)
+QJsonArray settingsSchema(const QString &id);
+bool setSettings(const QString &id, const QJsonObject &values, QString *err); // validates, merges, saves
+}
+
+// Crash marker (crash.cpp).
+namespace crash {
+void install();
+void begin(const QString &plugin, const QString &method); // a plugin request starts
+void end();
+QJsonObject takeLast(); // {plugin, method, time} of the crash marker, moved aside; {} if none
 }
 }

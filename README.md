@@ -38,13 +38,9 @@ tools/install.sh             # everyday: ~/Applications/MagicQ (magicplug).app l
 
 ## Plugins
 Plugins are separate programs that talk to MagicQ through magicplug's socket API (`docs/PROTOCOL.md`).
-- Location: `~/Library/Application Support/magicplug/plugins/<name>/manifest.json` + executable.
-  ```json
-  { "name": "clearbutton", "version": "0.1.0", "description": "…", "exec": "clearbutton", "args": [], "enabled": true }
-  ```
-  `exec` must be inside the plugin folder.
-- Started when MagicQ starts. Crashes / non-zero exits restart with backoff (1 s → 60 s, gives up after 10 quick failures).
-  A clean exit (code 0) stays stopped. All plugins are stopped when MagicQ quits.
-- Env: `MAGICPLUG_SOCKET`, `MAGICPLUG_PLUGIN`, `MAGICPLUG_PLUGIN_DIR`. Output: `~/Library/Logs/magicplug/plugins/<name>.log`.
-- Menu: magicplug → Plugins (status, start/stop/restart, enable/disable, open log, reload, open folder).
-- Go: client package `go/magicplug`, example `go/plugins/clearbutton`. Build + install all: `tools/install-go-plugins.sh`.
+Manifest, settings, permissions and lifecycle: `docs/PLUGINS.md`. The planned Manager app: `docs/MANAGER.md`.
+- Location: `~/Library/Application Support/magicplug/plugins/<id>/manifest.json` + executable.
+- Menu: magicplug → Plugins (status, start/stop/restart, enable/disable, open log, Stop All, reload, open folder).
+- Hold Shift while MagicQ opens to start without plugins.
+- Go: client package `go/magicplug`, examples in `go/plugins/`. Build + install all: `tools/install-go-plugins.sh`.
+- `mqctl plugins`, `mqctl settings <id> [key=value]`, `mqctl plugin enable|disable|restart <id>`, `mqctl stopall`.

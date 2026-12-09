@@ -34,3 +34,6 @@ The `events` section builds and removes **PB3 cue 300** and moves **PB1** to 30 
 
 The `exec` section needs exec grid 1 of the test show: item 46 "yellow" (cue stack, colour yellow) and item 43
 "flash" (flash cue stack). It toggles them and leaves both off.
+
+The `permissions` section installs a throwaway plugin `selftest-perm` (Python), reloads plugins twice (other
+plugins restart) and removes it again.

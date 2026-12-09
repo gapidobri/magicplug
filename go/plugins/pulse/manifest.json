@@ -1,8 +1,10 @@
 {
-  "name": "pulse",
-  "version": "0.1.0",
+  "id": "pulse",
+  "name": "Pulse",
+  "version": "0.2.0",
+  "author": "magicplug",
   "description": "Cue tag @pulse <playback> [seconds]: pulses that playback's level, then restores it",
   "exec": "pulse",
-  "args": [],
-  "enabled": true
+  "api": 1,
+  "permissions": ["playback.control"]
 }

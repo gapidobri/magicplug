@@ -12,10 +12,12 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -685,6 +687,97 @@ func main() {
 		check("missing grid refused", errCode(c.ExecPress(99, 1, true)) == -32602, "")
 	}
 
+	// Installs a throwaway plugin "selftest-perm" (a Python script, permissions: playback.control
+	// only), reloads plugins, and checks from inside it that a launched plugin is identified by its
+	// manifest id, is refused methods outside its permissions, and gets settings + settings.changed.
+	// Removes it and reloads again at the end (other plugins restart).
+	if section("permissions") {
+		home, _ := os.UserHomeDir()
+		base := filepath.Join(home, "Library", "Application Support", "magicplug")
+		dir := filepath.Join(base, "plugins", "selftest-perm")
+		settingsFile := filepath.Join(base, "settings", "selftest-perm.json")
+		cleanup := func() {
+			_ = os.RemoveAll(dir)
+			_ = os.Remove(settingsFile)
+			_ = c.Call("plugins.reload", nil, nil)
+			time.Sleep(time.Second)
+		}
+		_ = os.RemoveAll(dir)
+		_ = os.Remove(settingsFile)
+		_ = os.MkdirAll(dir, 0o755)
+		_ = os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{
+  "id": "selftest-perm", "name": "selftest permissions", "version": "1", "exec": "run.py", "api": 1,
+  "permissions": ["playback.control"],
+  "settings": [{"key": "level", "type": "number", "label": "Level", "min": 0, "max": 10, "default": 3},
+               {"key": "mode", "type": "choice", "options": ["a", "b"], "default": "a"}]
+}`), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "run.py"), []byte(selftestPlugin), 0o755)
+		noErr("plugins.reload", c.Call("plugins.reload", nil, nil))
+		ready := filepath.Join(dir, "ready")
+		for i := 0; i < 50 && !exists(ready); i++ {
+			time.Sleep(100 * time.Millisecond)
+		}
+		check("test plugin started", exists(ready), "no %s; see ~/Library/Logs/magicplug/plugins/selftest-perm.log", ready)
+
+		var list struct {
+			Plugins []struct {
+				ID          string   `json:"id"`
+				State       string   `json:"state"`
+				Permissions []string `json:"permissions"`
+				Settings    []any    `json:"settings"`
+			} `json:"plugins"`
+		}
+		noErr("plugins.list", c.Call("plugins.list", nil, &list))
+		found := false
+		for _, pl := range list.Plugins {
+			if pl.ID == "selftest-perm" {
+				found = true
+				check("listed running with permissions + schema", pl.State == "running" && reflect.DeepEqual(pl.Permissions, []string{"show.read", "playback.control"}) && len(pl.Settings) == 2, "%+v", pl)
+			}
+		}
+		check("in plugins.list", found, "")
+
+		check("bad setting refused", errCode(c.Call("settings.set", map[string]any{"plugin": "selftest-perm", "values": map[string]any{"level": 11}}, nil)) == -32602, "")
+		check("unknown setting refused", errCode(c.Call("settings.set", map[string]any{"plugin": "selftest-perm", "values": map[string]any{"nope": 1}}, nil)) == -32602, "")
+		noErr("settings.set", c.Call("settings.set", map[string]any{"plugin": "selftest-perm", "values": map[string]any{"level": 7}}, nil))
+
+		resFile := filepath.Join(dir, "result.json")
+		for i := 0; i < 50 && !exists(resFile); i++ {
+			time.Sleep(100 * time.Millisecond)
+		}
+		var res struct {
+			Hello struct {
+				Plugin      string   `json:"plugin"`
+				Launched    bool     `json:"launched"`
+				Permissions []string `json:"permissions"`
+			} `json:"hello"`
+			ExecGet    bool           `json:"exec_get"`
+			ExecPress  int            `json:"exec_press"`
+			Command    int            `json:"command"`
+			StopOther  int            `json:"stop_other"`
+			Settings   map[string]any `json:"settings"`
+			Changed    map[string]any `json:"changed"`
+			OtherWrite int            `json:"other_write"`
+		}
+		b, err := os.ReadFile(resFile)
+		if check("plugin reported", err == nil && json.Unmarshal(b, &res) == nil, "%v", err); err == nil {
+			check("identified by manifest id", res.Hello.Plugin == "selftest-perm" && res.Hello.Launched, "%+v", res.Hello)
+			check("read allowed", res.ExecGet, "")
+			check("exec.press refused (no exec.control)", res.ExecPress == 13, "%d", res.ExecPress)
+			check("command refused (no remote.command)", res.Command == 13, "%d", res.Command)
+			check("stopping other plugins refused (no app)", res.StopOther == 13, "%d", res.StopOther)
+			check("settings defaults", res.Settings["level"] == 3.0 && res.Settings["mode"] == "a", "%v", res.Settings)
+			check("settings.changed delivered", res.Changed["level"] == 7.0 && res.Changed["mode"] == "a", "%v", res.Changed)
+			check("own settings.set validated", res.OtherWrite == -32602, "%d", res.OtherWrite)
+		}
+		var v struct {
+			Values map[string]any `json:"values"`
+		}
+		noErr("settings.get (outside tool)", c.Call("settings.get", map[string]any{"plugin": "selftest-perm"}, &v))
+		check("saved value", v.Values["level"] == 7.0, "%v", v.Values)
+		cleanup()
+	}
+
 	if section("fader") {
 		_ = c.PlaybackLevel(1, 0)
 		pace()
@@ -728,7 +821,7 @@ func main() {
 		plugs, _ := c.Plugins()
 		running := false
 		for _, p := range plugs {
-			if p.Name == "pulse" && p.Running {
+			if p.ID == "pulse" && p.Running {
 				running = true
 			}
 		}
@@ -757,7 +850,7 @@ func main() {
 		ok := false
 		if ps, err := c.Plugins(); err == nil {
 			for _, p := range ps {
-				ok = ok || (p.Name == "pulse" && p.Running)
+				ok = ok || (p.ID == "pulse" && p.Running)
 			}
 		}
 		check("pulse running after restart", ok, "")
@@ -776,3 +869,37 @@ func main() {
 		}
 	}
 }
+
+func exists(path string) bool { _, err := os.Stat(path); return err == nil }
+
+// selftestPlugin is the throwaway plugin of the "plugins" section.
+const selftestPlugin = `#!/usr/bin/python3 -I
+import json, os, socket, sys, time
+d = os.environ["MAGICPLUG_PLUGIN_DIR"]
+s = socket.socket(socket.AF_UNIX); s.connect(os.environ["MAGICPLUG_SOCKET"]); f = s.makefile("rw")
+n = [0]; events = []
+def call(m, p=None):
+    n[0] += 1; f.write(json.dumps({"id": n[0], "method": m, "params": p or {}}) + "\n"); f.flush()
+    while True:
+        r = json.loads(f.readline())
+        if "event" in r: events.append(r); continue
+        if r.get("id") == n[0]: return r
+def code(r): return r.get("error", {}).get("code", 0)
+res = {}
+res["hello"] = call("hello", {"plugin": "pretending-to-be-someone-else", "api": 1})["result"]
+res["exec_get"] = "result" in call("exec.get", {"grid": 1})
+res["exec_press"] = code(call("exec.press", {"grid": 1, "item": 46}))
+res["command"] = code(call("command", {"cmd": "1A"}))
+res["stop_other"] = code(call("plugins.stop", {"id": "apcmini"}))
+res["settings"] = call("settings.get")["result"]["values"]
+res["other_write"] = code(call("settings.set", {"values": {"mode": "c"}}))
+call("subscribe", {"events": ["settings.changed"]})
+open(os.path.join(d, "ready"), "w").close()
+s.settimeout(5)
+try:
+    while not events: events.append(json.loads(f.readline()))
+except Exception as e:
+    pass
+res["changed"] = events[0]["data"]["values"] if events else None
+json.dump(res, open(os.path.join(d, "result.json"), "w"))
+`

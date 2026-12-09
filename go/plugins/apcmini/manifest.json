@@ -1,8 +1,18 @@
 {
-  "name": "apcmini",
-  "version": "0.1.0",
-  "description": "Akai APC mini mk2: faders 1-9, pads jump to cues on playbacks 1-8, track buttons Go/Release",
+  "id": "apcmini",
+  "name": "APC mini mk2",
+  "version": "0.2.0",
+  "author": "magicplug",
+  "description": "Akai APC mini mk2: pads = exec grid in View Execute colours, faders 1-9 with pick-up, track buttons Go/Release",
   "exec": "apcmini",
-  "args": [],
-  "enabled": true
+  "api": 1,
+  "magicq": "1.9.9.1",
+  "permissions": ["playback.control", "exec.control", "midi"],
+  "settings": [
+    {"key": "device", "type": "midi-input", "label": "Controller", "help": "MIDI port name (or part of it)", "default": "apc mini mk2"},
+    {"key": "grid", "type": "exec-grid", "label": "Exec page on the pads", "default": 1},
+    {"key": "dim", "type": "choice", "label": "Inactive pad brightness",
+     "options": [{"value": 10, "label": "10 %"}, {"value": 25, "label": "25 %"}, {"value": 50, "label": "50 %"}, {"value": 65, "label": "65 %"}],
+     "default": 10}
+  ]
 }

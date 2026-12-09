@@ -20,6 +20,8 @@
 #include <QRegularExpression>
 
 #include <CoreFoundation/CoreFoundation.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 namespace magicplug::server {
@@ -44,7 +46,32 @@ enum ErrCode {
 
 // Events plugins can subscribe to (menu.triggered is always delivered to the item's owner).
 const char *const kEventNames[] = {"cue.go", "playback.released", "playback.level", "stack.changed", "cues.changed",
-                                   "programmer.changed", "selection.changed", "exec.changed", "window.front", "menu.triggered"};
+                                   "programmer.changed", "selection.changed", "exec.changed", "window.front", "menu.triggered",
+                                   "settings.changed", "plugins.changed"};
+
+// Permission a plugin needs for a method (manifest "permissions"). Methods not listed only read
+// or concern the caller itself and are open to every plugin. Outside tools run by the user
+// (mqctl, selftest, the Manager) are not plugins and are not restricted.
+const QHash<QString, QString> &methodPermissions()
+{
+    static const QHash<QString, QString> map = [] {
+        QHash<QString, QString> m;
+        auto add = [&m](const char *perm, std::initializer_list<const char *> methods) {
+            for (const char *x : methods) m.insert(QLatin1String(x), QLatin1String(perm));
+        };
+        add("playback.control", {"playback.go", "playback.release", "playback.level", "playback.jump", "fader.move"});
+        add("exec.control", {"exec.press", "exec.activate", "exec.release"});
+        add("programmer", {"programmer.clear", "programmer.intensity", "programmer.attribute", "selection.add",
+                           "selection.remove", "selection.clear", "selection.group"});
+        add("cue.edit", {"cue.record", "cue.update", "cue.set", "cue.create", "stack.add", "stack.remove", "cue.delete"});
+        add("remote.command", {"command"});
+        add("ui", {"menu.add", "menu.remove"});
+        add("app", {"app.quit", "ui.screenshot", "plugins.start", "plugins.stop", "plugins.restart", "plugins.reload",
+                    "plugins.enable", "plugins.disable", "plugins.stopAll", "debug.read"});
+        return m;
+    }();
+    return map;
+}
 
 QString rgbHex(int rgb) { return QStringLiteral("#%1").arg(rgb & 0xffffff, 6, 16, QLatin1Char('0')).toUpper(); }
 
@@ -90,7 +117,10 @@ QJsonArray eventNames()
 struct Client {
     QPointer<QLocalSocket> sock;
     QByteArray buf;
-    QString plugin;               // set by hello
+    QString plugin;               // set by hello (the manifest id for plugins we launched)
+    QString id;                   // plugin id if the peer is a plugin we launched, else empty (outside tool)
+    QSet<QString> perms;          // that plugin's permissions
+    pid_t pid = 0;
     QSet<QString> subs;        // subscribed events
     QHash<QString, QPointer<QAction>> menu; // id -> action this plugin added
     double tokens = kActionBurst;
@@ -310,7 +340,19 @@ bool isRestrictedCommand(const QByteArray &cmd, QString *why)
     return false;
 }
 
+QString pluginParam(const QJsonObject &p)
+{
+    return p.value(QStringLiteral("id")).toString(p.value(QStringLiteral("name")).toString());
+}
+
+void dispatch(Client *c, const QByteArray &line);
 void handle(Client *c, const QByteArray &line)
+{
+    dispatch(c, line);
+    crash::end();
+}
+
+void dispatch(Client *c, const QByteArray &line)
 {
     QJsonParseError pe{};
     const QJsonDocument doc = QJsonDocument::fromJson(line, &pe);
@@ -325,12 +367,20 @@ void handle(Client *c, const QByteArray &line)
     if (method == QLatin1String("hello")) {
         const QString plugin = p.value(QStringLiteral("plugin")).toString().trimmed();
         const int api = p.value(QStringLiteral("api")).toInt(-1);
-        if (plugin.isEmpty()) return fail(c, id, InvalidParams, QStringLiteral("params.plugin (string) required"));
+        if (plugin.isEmpty() && c->id.isEmpty()) return fail(c, id, InvalidParams, QStringLiteral("params.plugin (string) required"));
         if (api != kApiVersion)
             return fail(c, id, ApiMismatch, QStringLiteral("api %1 not supported (server api %2)").arg(api).arg(kApiVersion));
-        c->plugin = plugin;
-        log(QStringLiteral("plugin connected: %1").arg(plugin));
+        if (!c->id.isEmpty() && plugin != c->id && !plugin.isEmpty())
+            log(QStringLiteral("plugin %1 says hello as \"%2\"; using its manifest id").arg(c->id, plugin));
+        c->plugin = c->id.isEmpty() ? plugin : c->id;
+        log(QStringLiteral("plugin connected: %1%2").arg(c->plugin, c->id.isEmpty() ? QStringLiteral(" (outside tool, pid %1)").arg(c->pid) : QString()));
+        QStringList perms(c->perms.cbegin(), c->perms.cend());
+        perms.sort();
         return reply(c, id, QJsonObject{
+            {QStringLiteral("plugin"), c->plugin},
+            {QStringLiteral("launched"), !c->id.isEmpty()},
+            {QStringLiteral("permissions"), c->id.isEmpty() ? QJsonValue(QStringLiteral("all")) : QJsonValue(QJsonArray::fromStringList(perms))},
+            {QStringLiteral("safeMode"), plugins::safeMode()},
             {QStringLiteral("api"), kApiVersion},
             {QStringLiteral("magicplug"), QStringLiteral(MAGICPLUG_VERSION)},
             {QStringLiteral("magicq"), magicqVersion()},
@@ -342,6 +392,8 @@ void handle(Client *c, const QByteArray &line)
                                                    QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"), QStringLiteral("programmer.get"), QStringLiteral("playback.get"), QStringLiteral("playback.go"), QStringLiteral("playback.release"),
                                                    QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("cue.record"), QStringLiteral("cue.update"), QStringLiteral("cue.set"), QStringLiteral("cue.get"), QStringLiteral("cue.create"), QStringLiteral("stack.add"), QStringLiteral("stack.remove"), QStringLiteral("cue.delete"), QStringLiteral("exec.get"), QStringLiteral("exec.press"), QStringLiteral("exec.activate"), QStringLiteral("exec.release"), QStringLiteral("plugins.list"),
                                                    QStringLiteral("plugins.start"), QStringLiteral("plugins.stop"), QStringLiteral("plugins.restart"), QStringLiteral("plugins.reload"),
+                                                   QStringLiteral("plugins.enable"), QStringLiteral("plugins.disable"), QStringLiteral("plugins.stopAll"),
+                                                   QStringLiteral("settings.get"), QStringLiteral("settings.set"),
                                                    QStringLiteral("subscribe"), QStringLiteral("unsubscribe"),
                                                    QStringLiteral("menu.add"), QStringLiteral("menu.remove"),
                                                    QStringLiteral("log"), QStringLiteral("ping")}},
@@ -349,6 +401,16 @@ void handle(Client *c, const QByteArray &line)
         });
     }
     if (c->plugin.isEmpty()) return fail(c, id, HelloRequired, QStringLiteral("send hello first"));
+
+    // Plugins we launched: check the manifest's permissions. Stopping/restarting yourself is allowed.
+    if (!c->id.isEmpty()) {
+        const QString need = methodPermissions().value(method);
+        const bool self = method.startsWith(QLatin1String("plugins.")) && pluginParam(p) == c->id
+                          && (method == QLatin1String("plugins.stop") || method == QLatin1String("plugins.restart"));
+        if (!need.isEmpty() && !c->perms.contains(need) && !self)
+            return fail(c, id, NotPermitted, QStringLiteral("%1 needs the \"%2\" permission (add it to \"permissions\" in manifest.json)").arg(method, need));
+        crash::begin(c->id, method);
+    }
 
     if (method == QLatin1String("ping"))
         return reply(c, id, QJsonObject{{QStringLiteral("pong"), true}});
@@ -420,11 +482,26 @@ void handle(Client *c, const QByteArray &line)
         QTimer::singleShot(0, g_server, [] { plugins::reload(); });
         return reply(c, id, QJsonObject{});
     }
+    if (method == QLatin1String("plugins.stopAll")) {
+        QTimer::singleShot(0, g_server, [] { plugins::stopAll(); }); // may stop the caller; answer first
+        return reply(c, id, QJsonObject{});
+    }
+    if (method == QLatin1String("settings.get") || method == QLatin1String("settings.set")) {
+        // Own settings; outside tools (the Manager) name the plugin.
+        const QString target = c->id.isEmpty() ? p.value(QStringLiteral("plugin")).toString(c->plugin) : c->id;
+        if (method == QLatin1String("settings.get"))
+            return reply(c, id, QJsonObject{{QStringLiteral("plugin"), target}, {QStringLiteral("values"), plugins::settings(target)},
+                                            {QStringLiteral("schema"), plugins::settingsSchema(target)}});
+        QString err;
+        if (!plugins::setSettings(target, p.value(QStringLiteral("values")).toObject(), &err)) return fail(c, id, InvalidParams, err);
+        return reply(c, id, QJsonObject{{QStringLiteral("values"), plugins::settings(target)}});
+    }
     if (method == QLatin1String("plugins.start") || method == QLatin1String("plugins.stop")
-        || method == QLatin1String("plugins.restart")) {
-        const QString name = p.value(QStringLiteral("name")).toString();
+        || method == QLatin1String("plugins.restart") || method == QLatin1String("plugins.enable")
+        || method == QLatin1String("plugins.disable")) {
+        const QString name = pluginParam(p);
         const QString action = method.mid(8);
-        if (name.isEmpty()) return fail(c, id, InvalidParams, QStringLiteral("need name"));
+        if (name.isEmpty()) return fail(c, id, InvalidParams, QStringLiteral("need id"));
         if (name == c->plugin) { // stopping yourself: reply first, act after
             QTimer::singleShot(0, g_server, [name, action] { QString e; plugins::control(name, action, &e); });
             return reply(c, id, QJsonObject{});
@@ -822,6 +899,14 @@ void onConnection()
         }
         auto c = new Client;
         c->sock = s;
+        pid_t peer = 0;
+        socklen_t len = sizeof peer;
+        if (getsockopt(int(s->socketDescriptor()), SOL_LOCAL, LOCAL_PEERPID, &peer, &len) == 0) {
+            c->pid = peer;
+            const plugins::Identity who = plugins::identify(peer);
+            c->id = who.id;
+            c->perms = who.perms;
+        }
         c->refill.start();
         g_clients << c;
         QObject::connect(s, &QLocalSocket::readyRead, s, [c] {
@@ -1052,6 +1137,15 @@ void pollExec()
     last = now;
     have = true;
 }
+}
+
+int apiVersion() { return kApiVersion; }
+
+void emitEventTo(const QString &plugin, const QString &name, const QJsonObject &data)
+{
+    const QJsonObject msg{{QStringLiteral("event"), name}, {QStringLiteral("data"), data}};
+    for (Client *c : std::as_const(g_clients))
+        if (c->plugin == plugin && c->subs.contains(name)) send(c, msg);
 }
 
 void emitEvent(const QString &name, const QJsonObject &data)

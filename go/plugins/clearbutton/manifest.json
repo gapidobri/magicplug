@@ -1,8 +1,10 @@
 {
-  "name": "clearbutton",
-  "version": "0.1.0",
+  "id": "clearbutton",
+  "name": "Clear Button",
+  "version": "0.2.0",
+  "author": "magicplug",
   "description": "Adds \"Clear Programmer (Go)\" to the magicplug menu",
   "exec": "clearbutton",
-  "args": [],
-  "enabled": true
+  "api": 1,
+  "permissions": ["programmer", "ui"]
 }

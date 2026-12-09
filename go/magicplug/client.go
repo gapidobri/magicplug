@@ -45,6 +45,13 @@ type Hello struct {
 	Native    string   `json:"native"`
 	Methods   []string `json:"methods"`
 	Events    []string `json:"events"`
+	// Plugin is the name the server knows this client by: the manifest id when MagicQ started
+	// this program as a plugin (Launched), else the name passed to Dial.
+	Plugin   string `json:"plugin"`
+	Launched bool   `json:"launched"`
+	// Permissions: the manifest's permissions when Launched; the string "all" for tools run by hand.
+	Permissions json.RawMessage `json:"permissions"`
+	SafeMode    bool            `json:"safeMode"`
 }
 
 type message struct {
@@ -293,6 +300,37 @@ func (c *Client) OnExecChanged(fn func(grid int)) error {
 	})
 }
 
+// Settings decodes this plugin's settings (manifest "settings", edited in the Manager) into dst,
+// e.g. a struct with json tags. Keys the user never changed have the manifest default.
+func (c *Client) Settings(dst any) error {
+	var r struct {
+		Values json.RawMessage `json:"values"`
+	}
+	if err := c.Call("settings.get", nil, &r); err != nil {
+		return err
+	}
+	return json.Unmarshal(r.Values, dst)
+}
+
+// SetSettings changes some of this plugin's settings (validated against the manifest; nil resets
+// a key to its default). Saved to disk, so they survive restarts.
+func (c *Client) SetSettings(values map[string]any) error {
+	return c.Call("settings.set", map[string]any{"values": values}, nil)
+}
+
+// OnSettingsChanged calls fn with all current values (JSON object) whenever the user changes this
+// plugin's settings, e.g. in the Manager. Decode with json.Unmarshal.
+func (c *Client) OnSettingsChanged(fn func(values json.RawMessage)) error {
+	return c.On("settings.changed", func(raw json.RawMessage) {
+		var e struct {
+			Values json.RawMessage `json:"values"`
+		}
+		if json.Unmarshal(raw, &e) == nil {
+			fn(e.Values)
+		}
+	})
+}
+
 // RecordMode says how RecordCue treats an existing cue.
 type RecordMode string
 
@@ -428,11 +466,22 @@ func (c *Client) Quit() error { return c.Call("app.quit", nil, nil) }
 
 // PluginInfo describes an installed plugin.
 type PluginInfo struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
-	Status  string `json:"status"`
-	Running bool   `json:"running"`
-	Enabled bool   `json:"enabled"`
+	ID             string            `json:"id"`
+	Name           string            `json:"name"` // display name
+	Version        string            `json:"version"`
+	Author         string            `json:"author"`
+	Description    string            `json:"description"`
+	State          string            `json:"state"`  // running, stopped, crashing, failed, disabled, incompatible
+	Status         string            `json:"status"` // human-readable
+	Running        bool              `json:"running"`
+	Enabled        bool              `json:"enabled"`
+	DisabledReason string            `json:"disabledReason"`
+	LastExit       string            `json:"lastExit"`
+	Permissions    []string          `json:"permissions"`
+	Settings       []json.RawMessage `json:"settings"` // schema from the manifest
+	Problems       []string          `json:"problems"`
+	Dir            string            `json:"dir"`
+	Log            string            `json:"log"`
 }
 
 // Plugins lists installed plugins.
@@ -442,10 +491,14 @@ func (c *Client) Plugins() ([]PluginInfo, error) {
 	return r.Plugins, err
 }
 
-// PluginControl starts, stops or restarts the named plugin ("start", "stop", "restart").
-func (c *Client) PluginControl(name, action string) error {
-	return c.Call("plugins."+action, map[string]any{"name": name}, nil)
+// PluginControl acts on a plugin by id: "start", "stop", "restart", "enable" or "disable".
+// Plugins need the "app" permission except to stop or restart themselves.
+func (c *Client) PluginControl(id, action string) error {
+	return c.Call("plugins."+action, map[string]any{"id": id}, nil)
 }
+
+// StopAllPlugins stops every plugin (they start again with MagicQ or plugins.reload).
+func (c *Client) StopAllPlugins() error { return c.Call("plugins.stopAll", nil, nil) }
 
 // ReloadPlugins stops all plugins, re-reads the plugins folder and starts the enabled ones.
 func (c *Client) ReloadPlugins() error { return c.Call("plugins.reload", nil, nil) }

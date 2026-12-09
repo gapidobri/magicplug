@@ -21,7 +21,9 @@
 //	mqctl upd 1            merge the programmer into playback 1's current cue
 //	mqctl shot             screenshot of MagicQ, prints the PNG path
 //	mqctl plugins          list plugins
-//	mqctl plugin restart pulse   start|stop|restart a plugin
+//	mqctl plugin restart pulse   start|stop|restart|enable|disable a plugin (by id)
+//	mqctl stopall          stop all plugins
+//	mqctl settings apcmini [grid=2 ...]  show / change a plugin's settings (JSON values; key= resets)
 //	mqctl quit             quit MagicQ (confirms its dialog)
 //	mqctl reload           re-scan the plugins folder (after installing/updating a plugin)
 //	mqctl select 1 4       select heads 1..4 (head numbers as in Patch)
@@ -36,9 +38,11 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 
 	"magicplug/magicplug"
 )
@@ -178,14 +182,43 @@ func main() {
 		var ps []magicplug.PluginInfo
 		if ps, err = c.Plugins(); err == nil {
 			for _, p := range ps {
-				fmt.Printf("%-16s %-8s %s\n", p.Name, p.Version, p.Status)
+				fmt.Printf("%-14s %-16s %-8s %s\n", p.ID, p.Name, p.Version, p.Status)
+				for _, pr := range p.Problems {
+					fmt.Printf("%-14s   ! %s\n", "", pr)
+				}
 			}
 		}
 	case "plugin":
 		if len(a) < 3 {
-			err = fmt.Errorf("usage: mqctl plugin start|stop|restart <name>")
+			err = fmt.Errorf("usage: mqctl plugin start|stop|restart|enable|disable <id>")
 		} else {
 			err = c.PluginControl(a[2], a[1])
+		}
+	case "stopall":
+		err = c.StopAllPlugins()
+	case "settings":
+		if len(a) < 2 {
+			err = fmt.Errorf("usage: mqctl settings <id> [key=value ...]")
+			break
+		}
+		method, params := "settings.get", map[string]any{"plugin": a[1]}
+		if len(a) > 2 {
+			values := map[string]any{}
+			for _, kv := range a[2:] {
+				k, v, _ := strings.Cut(kv, "=")
+				var val any
+				if v != "" && json.Unmarshal([]byte(v), &val) != nil {
+					val = v // not JSON: a string
+				}
+				values[k] = val
+			}
+			method, params["values"] = "settings.set", values
+		}
+		var r struct {
+			Values json.RawMessage `json:"values"`
+		}
+		if err = c.Call(method, params, &r); err == nil {
+			fmt.Println(string(r.Values))
 		}
 	case "quit":
 		err = c.Quit()

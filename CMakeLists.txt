@@ -23,9 +23,9 @@ add_library(magicplug SHARED
     src/native.h
     src/native.cpp
     src/server.cpp
-    src/plugins.cpp src/netwatch.cpp
+    src/plugins.cpp src/netwatch.cpp src/crash.cpp
 )
-target_link_libraries(magicplug PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network)
+target_link_libraries(magicplug PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network "-framework CoreGraphics")
 target_compile_definitions(magicplug PRIVATE QT_NO_KEYWORDS MAGICPLUG_VERSION="${PROJECT_VERSION}")
 set_target_properties(magicplug PROPERTIES
     PREFIX "lib"

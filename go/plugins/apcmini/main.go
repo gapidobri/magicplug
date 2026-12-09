@@ -22,15 +22,41 @@ import (
 	"syscall"
 	"time"
 
+	"encoding/json"
+
 	"magicplug/coremidi"
 	"magicplug/magicplug"
 )
 
+// Settings come from the Manager (manifest.json "settings"); the flags override them when testing
+// by hand, e.g. -device "(sim)" for apcsim next to a real APC.
 var (
-	deviceName = flag.String("device", "apc mini mk2", "MIDI port name to look for (case-insensitive substring)")
-	execGridNo = flag.Int("grid", 1, "exec grid (Execute window page) shown on the pads")
-	dimPct     = flag.Int("dim", 10, "brightness of inactive pads in percent: 10, 25, 50 or 65")
+	deviceFlag = flag.String("device", "", "MIDI port name to look for (case-insensitive substring); overrides the setting")
+	gridFlag   = flag.Int("grid", 0, "exec grid shown on the pads; overrides the setting")
+	dimFlag    = flag.Int("dim", 0, "inactive pad brightness in percent (10, 25, 50, 65); overrides the setting")
 )
+
+type config struct {
+	Device string `json:"device"`
+	Grid   int    `json:"grid"`
+	Dim    int    `json:"dim"`
+}
+
+func defaultConfig() config { return config{Device: "apc mini mk2", Grid: 1, Dim: 10} }
+
+// applyFlags puts flags given on the command line over the settings.
+func applyFlags(c config) config {
+	if *deviceFlag != "" {
+		c.Device = *deviceFlag
+	}
+	if *gridFlag != 0 {
+		c.Grid = *gridFlag
+	}
+	if *dimFlag != 0 {
+		c.Dim = *dimFlag
+	}
+	return c
+}
 
 type device struct {
 	in, out coremidi.Endpoint
@@ -47,6 +73,7 @@ type plugin struct {
 	held   map[byte]int     // pad note -> exec item pressed down
 	shift  bool
 	dev    *device
+	cfg    config
 	shown  map[byte]led // LEDs as last sent
 	dirty  bool
 	fader  [faderCnt]float64
@@ -59,14 +86,18 @@ func main() {
 	log.SetFlags(0)
 	log.SetPrefix("apcmini: ")
 	name := "apcmini"
-	if *deviceName != "apc mini mk2" {
-		name += " (" + *deviceName + ")"
+	if *deviceFlag != "" {
+		name += " (" + *deviceFlag + ")"
 	}
 	c, err := magicplug.Dial(name)
 	if err != nil {
 		log.Fatal(err)
 	}
-	p := &plugin{c: c, actions: make(chan func(), 64), shown: map[byte]led{}, held: map[byte]int{}}
+	cfg := defaultConfig()
+	if err := c.Settings(&cfg); err != nil {
+		log.Printf("settings: %v (using defaults)", err)
+	}
+	p := &plugin{c: c, actions: make(chan func(), 64), shown: map[byte]led{}, held: map[byte]int{}, cfg: applyFlags(cfg)}
 	go func() {
 		for f := range p.actions {
 			f()
@@ -112,10 +143,32 @@ func (p *plugin) subscribe() {
 		}
 	}))
 	must(p.c.OnExecChanged(func(grid int) {
-		if grid == *execGridNo {
+		if grid == p.config().Grid {
 			p.queueRead()
 		}
 	}))
+	must(p.c.OnSettingsChanged(func(raw json.RawMessage) {
+		cfg := defaultConfig()
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			p.logf("settings: %v", err)
+			return
+		}
+		cfg = applyFlags(cfg)
+		p.mu.Lock()
+		old := p.cfg
+		p.cfg, p.dirty = cfg, true
+		p.mu.Unlock()
+		p.logf("settings: device %q, exec grid %d, dim %d %%", cfg.Device, cfg.Grid, cfg.Dim)
+		if cfg.Grid != old.Grid {
+			p.queueRead()
+		}
+	}))
+}
+
+func (p *plugin) config() config {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.cfg
 }
 
 func (p *plugin) setActive(pb int, on bool) {
@@ -137,9 +190,10 @@ func (p *plugin) queueRead() {
 }
 
 func (p *plugin) readGrid() {
-	g, err := p.c.Exec(*execGridNo)
+	grid := p.config().Grid
+	g, err := p.c.Exec(grid)
 	if err != nil {
-		p.logf("exec.get %d: %v", *execGridNo, err)
+		p.logf("exec.get %d: %v", grid, err)
 		return
 	}
 	var items []execItem
@@ -196,8 +250,9 @@ func (p *plugin) deviceLoop() {
 			p.logf("%v", err)
 			return
 		}
-		in, okIn := coremidi.Find(srcs, *deviceName, "control")
-		out, okOut := coremidi.Find(dsts, *deviceName, "control")
+		want := p.config().Device
+		in, okIn := coremidi.Find(srcs, want, "control")
+		out, okOut := coremidi.Find(dsts, want, "control")
 		p.mu.Lock()
 		dev := p.dev
 		p.mu.Unlock()
@@ -263,7 +318,7 @@ func (p *plugin) press(note byte) {
 		c, r := padPos(note)
 		if it := p.cells[r][c].item; it != 0 {
 			p.held[note] = it
-			grid := *execGridNo
+			grid := p.cfg.Grid
 			p.queue(func() error { return p.c.ExecPress(grid, it, true) }, "exec %d/%d", grid, it)
 		}
 	case note >= trackFirst && note < trackFirst+pbCount:
@@ -285,7 +340,7 @@ func (p *plugin) release(note byte) {
 	case note < padFirst+rows*cols:
 		if it, ok := p.held[note]; ok {
 			delete(p.held, note)
-			grid := *execGridNo
+			grid := p.cfg.Grid
 			p.queue(func() error { return p.c.ExecPress(grid, it, false) }, "exec %d/%d up", grid, it)
 		}
 	}
@@ -316,7 +371,7 @@ func (p *plugin) outputLoop() {
 		var msgs []byte
 		var dst coremidi.Endpoint
 		if p.dev != nil && p.dirty {
-			msgs, dst, p.dirty = diff(p.shown, leds(p.cells, p.active, dimChannel(*dimPct))), p.dev.out, false
+			msgs, dst, p.dirty = diff(p.shown, leds(p.cells, p.active, dimChannel(p.cfg.Dim))), p.dev.out, false
 		}
 		p.mu.Unlock()
 

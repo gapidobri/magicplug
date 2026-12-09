@@ -16,7 +16,9 @@ event     {"event": "<name>", "data": {…}}
 ## Methods
 | method | params | result / notes |
 |---|---|---|
-| `hello` | `plugin` (string), `api` (1) | `{api, magicplug, magicq, native, methods[], events[]}` |
+| `hello` | `plugin` (string), `api` (1) | `{api, magicplug, magicq, native, methods[], events[], plugin, launched, permissions, safeMode}`. For a plugin MagicQ started, `plugin` is its manifest id whatever was sent, `launched` is true and `permissions` lists what it may do; tools run by hand get `launched: false`, `permissions: "all"` |
+| `settings.get` | `plugin` (outside tools only) | `{plugin, values, schema}`: the plugin's settings, manifest defaults filled in |
+| `settings.set` | `values` {key: value; `null` resets}, `plugin` (outside tools only) | `{values}`; validated against the manifest schema, saved to `settings/<id>.json` |
 | `ping` | none | `{pong:true}` |
 | `log` | `msg` | writes `[plugin] msg` to magicplug.log |
 | `programmer.clear` | none | clears the programmer (undoable, same internals as CLEAR / `9H`) |
@@ -70,10 +72,33 @@ matching `*.get` method.
 | `exec.changed` | `{grid}` | something View Execute shows in that grid changed: item state, colour, text, layout; call `exec.get` (50 ms) |
 | `window.front` | `{name}` e.g. `"Patch"`, `"Prog"`, `"Output"` | a MagicQ window came to the front |
 | `menu.triggered` | `{id}` | always delivered, to the plugin that added the item |
+| `settings.changed` | `{values}` | this plugin's settings changed (Manager, `settings.set`, file edit); only sent to that plugin |
+| `plugins.changed` | `{}` | a plugin started, stopped, crashed, was enabled/disabled, or plugins were reloaded; call `plugins.list` |
 
 `stack.changed` and `cues.changed` read the change counters MagicQ itself bumps for network sync (`stack_changed`,
 `cue_changed`), so they catch changes from the UI, the Remote Protocol, networked consoles and plugins alike.
 All events together cost MagicQ about 1 % of one CPU core.
+
+## Permissions
+MagicQ starts each plugin itself. When a connection comes in, the core looks at the connecting process and its
+parents: if one of them is a plugin it started, the connection is that plugin and only the methods its manifest's
+`permissions` allow are accepted (error `13` otherwise). Tools the user runs by hand (`mqctl`, `selftest`, the
+Manager) are not plugins and are not restricted; the socket only accepts the user's own processes.
+
+| permission | methods |
+|---|---|
+| (always) | reading: `hello`, `ping`, `log`, `*.get`, `patch.heads`, `attributes.list`, `plugins.list`, `subscribe`, own `settings.*`, stopping/restarting yourself |
+| `playback.control` | `playback.go/release/level/jump`, `fader.move` |
+| `exec.control` | `exec.press/activate/release` |
+| `programmer` | `programmer.clear/intensity/attribute`, `selection.add/remove/clear/group` |
+| `cue.edit` | `cue.record/update/set/create/delete`, `stack.add/remove` |
+| `remote.command` | `command` |
+| `ui` | `menu.add/remove` |
+| `app` | `app.quit`, `ui.screenshot`, `plugins.*` on other plugins, `debug.read` |
+
+`midi`, `audio`, `network`, `files` can be declared (shown to the user at install) but are not enforced: plugins are
+ordinary programs. A plugin that starts a helper detached from itself (e.g. via `open` or launchd) escapes the
+check; permissions keep honest plugins in their lane, they are not a sandbox.
 
 ## Error codes
 `-32700` invalid JSON · `-32600` invalid request · `-32601` unknown method · `-32602` invalid params ·
@@ -106,8 +131,9 @@ react to tags like `@rain start`. Checked every 10 ms while subscribed, because 
 |---|---|---|
 | `ui.screenshot` | none | `{path}`: PNG of MagicQ's main window in `~/Library/Application Support/magicplug/screenshots/` |
 | `app.quit` | none | quits MagicQ the normal way and answers its "Stop show and quit to desktop?" prompt with Y (only that prompt) |
-| `plugins.list` | none | `{plugins: [{name, version, status, running, enabled}]}` |
-| `plugins.start` / `plugins.stop` / `plugins.restart` | `name` | control one plugin (a plugin may restart itself; the reply comes first) |
+| `plugins.list` | none | `{plugins: [{id, name, version, author, description, state, status, running, enabled, disabledReason?, lastExit?, permissions, settings, api, magicq?, problems?, dir, log}]}`; `state`: running, stopped, crashing, failed, disabled, incompatible |
+| `plugins.start` / `stop` / `restart` / `enable` / `disable` | `id` (`name` still accepted) | control one plugin (a plugin may stop or restart itself; the reply comes first). `disable` keeps it from starting with MagicQ |
+| `plugins.stopAll` | none | stop every plugin (reply comes first) |
 | `plugins.reload` | none | stop all plugins, re-read the plugins folder, start the enabled ones (reply comes first) |
 
 Changing a plugin never needs a MagicQ restart: run `tools/install-go-plugins.sh`, then `mqctl reload`.
