@@ -231,6 +231,9 @@ func (c *Client) Screenshot() (string, error) {
 	return r.Path, err
 }
 
+// Quit quits MagicQ the normal way (it saves as usual) and confirms its "quit?" dialog.
+func (c *Client) Quit() error { return c.Call("app.quit", nil, nil) }
+
 // PluginInfo describes an installed plugin.
 type PluginInfo struct {
 	Name    string `json:"name"`

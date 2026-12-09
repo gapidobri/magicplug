@@ -96,6 +96,9 @@ int cueIndexById(int pb, double cueId);         // -1 if not found
 PbResult faderMove(int fader, double percent);
 int faderPosition(int fader); // 0..100 %, -1 if unavailable
 
+// Question shown by MagicQ's ConfirmDialog, empty if none is open.
+QString confirmDialogText();
+
 // DEBUG ONLY: only works when MagicQ runs with MAGICPLUG_DEBUG=1.
 QByteArray debugRead(uint64_t base, bool deref, qint64 offset, int len, QString *err);
 

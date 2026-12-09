@@ -16,6 +16,7 @@ QString baseDir(); // ~/Library/Application Support/magicplug
 void installPoc();
 QMenu *pluginMenu();     // the "magicplug" menu (nullptr until installed)
 QAction *pluginItemAnchor(); // plugin menu items are inserted before this separator
+void requestQuit();          // quit MagicQ normally and confirm its "quit?" dialog
 void repaintPanel();         // ask MagicQ's main window to redraw (after state changes it doesn't notice)
 // Grab MagicQ's main window to <baseDir>/screenshots/<time>.png; returns the path, or empty + *err.
 QString takeScreenshot(QString *err);

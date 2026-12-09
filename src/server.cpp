@@ -245,7 +245,7 @@ void handle(Client *c, const QByteArray &line)
                                                    QStringLiteral("selection.add"), QStringLiteral("selection.remove"),
                                                    QStringLiteral("selection.clear"), QStringLiteral("selection.group"),
                                                    QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"), QStringLiteral("programmer.get"), QStringLiteral("playback.get"), QStringLiteral("playback.go"), QStringLiteral("playback.release"),
-                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("plugins.list"),
+                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("plugins.list"),
                                                    QStringLiteral("plugins.start"), QStringLiteral("plugins.stop"), QStringLiteral("plugins.restart"), QStringLiteral("plugins.reload"),
                                                    QStringLiteral("subscribe"), QStringLiteral("unsubscribe"),
                                                    QStringLiteral("menu.add"), QStringLiteral("menu.remove"),
@@ -313,6 +313,10 @@ void handle(Client *c, const QByteArray &line)
         const QString path = takeScreenshot(&err);
         if (path.isEmpty()) return fail(c, id, Unavailable, err);
         return reply(c, id, QJsonObject{{QStringLiteral("path"), path}});
+    }
+    if (method == QLatin1String("app.quit")) {
+        QTimer::singleShot(0, g_server, [] { requestQuit(); }); // answer first
+        return reply(c, id, QJsonObject{});
     }
     if (method == QLatin1String("plugins.list"))
         return reply(c, id, QJsonObject{{QStringLiteral("plugins"), plugins::list()}});

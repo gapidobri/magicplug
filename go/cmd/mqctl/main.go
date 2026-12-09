@@ -14,6 +14,7 @@
 //	mqctl shot             screenshot of MagicQ, prints the PNG path
 //	mqctl plugins          list plugins
 //	mqctl plugin restart pulse   start|stop|restart a plugin
+//	mqctl quit             quit MagicQ (confirms its dialog)
 //	mqctl reload           re-scan the plugins folder (after installing/updating a plugin)
 //	mqctl select 1 4       select heads 1..4 (head numbers as in Patch)
 //	mqctl deselect 2       deselect head 2
@@ -149,6 +150,8 @@ func main() {
 		} else {
 			err = c.PluginControl(a[2], a[1])
 		}
+	case "quit":
+		err = c.Quit()
 	case "reload":
 		err = c.ReloadPlugins()
 	case "jump":

@@ -16,6 +16,10 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QTimer>
+#include <QKeyEvent>
+#include <memory>
+#include <QDialog>
+#include <QAbstractButton>
 #include <QPixmap>
 #include <QDir>
 #include <QDateTime>
@@ -212,6 +216,57 @@ void tryInstall(int attempt)
 } // namespace
 
 QMenu *pluginMenu() { return g_pluginMenu; }
+
+void requestQuit()
+{
+    if (!g_mainWindow) return;
+    log(QStringLiteral("quit requested via socket"));
+    // Watch for MagicQ's quit confirmation and confirm it (runs inside the dialog's event loop).
+    auto timer = new QTimer(qApp);
+    auto tries = std::make_shared<int>(0);
+    QObject::connect(timer, &QTimer::timeout, timer, [timer, tries] {
+        if (++*tries > 100) { // 10 s
+            log(QStringLiteral("quit: no confirmation dialog appeared"));
+            timer->deleteLater();
+            return;
+        }
+        for (QWidget *w : QApplication::topLevelWidgets()) {
+            auto dlg = qobject_cast<QDialog *>(w);
+            if (!dlg || !dlg->isVisible()) continue;
+            QStringList buttons;
+            for (QAbstractButton *b : dlg->findChildren<QAbstractButton *>()) buttons << b->text();
+            const QString text = qobject_cast<QMessageBox *>(dlg) ? static_cast<QMessageBox *>(dlg)->text() : QString();
+            log(QStringLiteral("quit: confirming %1 \"%2\" text=\"%3\" buttons=[%4]")
+                    .arg(QLatin1String(dlg->metaObject()->className()), dlg->windowTitle(), text, buttons.join(QStringLiteral(", "))));
+            if (QLatin1String(dlg->metaObject()->className()) == QLatin1String("ConfirmDialog")) {
+                // MagicQ's own prompt: buttons are painted, the answer goes through its key handler.
+                // Only answer the quit question, never anything else.
+                const QString q = native::confirmDialogText();
+                log(QStringLiteral("quit: ConfirmDialog asks \"%1\"").arg(q));
+                if (!q.contains(QLatin1String("quit"), Qt::CaseInsensitive)) {
+                    log(QStringLiteral("quit: not the quit question, leaving it for the user"));
+                    timer->deleteLater();
+                    return;
+                }
+                QKeyEvent press(QEvent::KeyPress, Qt::Key_Y, Qt::NoModifier, QStringLiteral("y"));
+                QKeyEvent release(QEvent::KeyRelease, Qt::Key_Y, Qt::NoModifier, QStringLiteral("y"));
+                QCoreApplication::sendEvent(dlg, &press); // same as pressing Y on the dialog
+                QCoreApplication::sendEvent(dlg, &release);
+            } else if (auto mb = qobject_cast<QMessageBox *>(dlg)) {
+                for (QAbstractButton *b : mb->buttons()) {
+                    const auto role = mb->buttonRole(b);
+                    if (role == QMessageBox::YesRole || role == QMessageBox::AcceptRole) { b->click(); break; }
+                }
+            } else {
+                log(QStringLiteral("quit: unknown dialog, leaving it for the user"));
+            }
+            timer->deleteLater();
+            return;
+        }
+    });
+    timer->start(100);
+    QTimer::singleShot(0, g_mainWindow, [] { g_mainWindow->close(); }); // what Cmd+Q / "quit app" does
+}
 
 void repaintPanel()
 {

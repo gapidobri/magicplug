@@ -605,6 +605,16 @@ QList<ProgValue> programmer(bool *ok)
     return merged;
 }
 
+// ConfirmDialog (MagicQ's yes/no prompt): active flag 0x102452814, question text 0x10245274c (char[200]).
+// Its command handler takes 'Y'/'y'/'1' as Yes and 'N'/'n'/'0' as No (FUN_1006c522c).
+QString confirmDialogText()
+{
+    if (!init() || !g_selectHead.fn) return {};
+    uint32_t active = 0;
+    if (!rd(0x102452814 + uint64_t(g_slide), &active) || !active) return {};
+    return cstr(0x10245274c + uint64_t(g_slide), 200);
+}
+
 // DEBUG ONLY (MAGICPLUG_DEBUG=1): safe read of MagicQ memory for reverse engineering.
 // base = unslid static address; deref = read the pointer stored there first; then + offset.
 QByteArray debugRead(uint64_t base, bool deref, qint64 offset, int len, QString *err)
@@ -620,6 +630,7 @@ QByteArray debugRead(uint64_t base, bool deref, qint64 offset, int len, QString 
     return buf;
 }
 #else
+QString confirmDialogText() { return {}; }
 QList<ProgValue> programmer(bool *ok) { if (ok) *ok = false; return {}; }
 PbResult playbackGo(int) { return PbResult::Unavailable; }
 PbResult playbackRelease(int) { return PbResult::Unavailable; }

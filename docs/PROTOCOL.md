@@ -78,12 +78,13 @@ react to tags like `@rain start`. Checked every 10 ms while subscribed, because 
 | method | params | result |
 |---|---|---|
 | `ui.screenshot` | none | `{path}`: PNG of MagicQ's main window in `~/Library/Application Support/magicplug/screenshots/` |
+| `app.quit` | none | quits MagicQ the normal way and answers its "Stop show and quit to desktop?" prompt with Y (only that prompt) |
 | `plugins.list` | none | `{plugins: [{name, version, status, running, enabled}]}` |
 | `plugins.start` / `plugins.stop` / `plugins.restart` | `name` | control one plugin (a plugin may restart itself; the reply comes first) |
 | `plugins.reload` | none | stop all plugins, re-read the plugins folder, start the enabled ones (reply comes first) |
 
 Changing a plugin never needs a MagicQ restart: run `tools/install-go-plugins.sh`, then `mqctl reload`.
-Only changes to the magicplug core (the injected library) need a restart.
+Only changes to the magicplug core (the injected library) need a restart: `tools/restart-magicq.sh` (quit via `app.quit`, install, relaunch, wait).
 
 ### Playback control limits
 Only playbacks **1..10** can be controlled (error 13 otherwise). MagicQ makes higher playback numbers available
