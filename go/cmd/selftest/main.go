@@ -617,6 +617,74 @@ func main() {
 		settle()
 	}
 
+	// Exec grid 1 of the test show (View Execute page 1): item 46 "yellow" (cue stack, yellow) and
+	// item 43 "flash" (flash cue stack). Both are left off.
+	if section("exec") {
+		find := func(item int) (magicplug.ExecItem, bool) {
+			g, err := c.Exec(1)
+			if err != nil {
+				return magicplug.ExecItem{}, false
+			}
+			for _, it := range g.Items {
+				if it.Item == item {
+					return it, true
+				}
+			}
+			return magicplug.ExecItem{}, false
+		}
+		g, err := c.Exec(1)
+		check("exec.get grid 1", err == nil && g.Exists && g.Cols == 8 && g.Rows == 8, "%v %+v", err, g)
+		y, ok := find(46)
+		check("item 46 yellow cue stack", ok && y.Label == "CS" && y.Name == "yellow" && y.BaseColor == "#CBB212", "%+v", y)
+		if y.Active {
+			_ = c.ExecPress(1, 46, true)
+			_ = c.ExecPress(1, 46, false)
+			settle()
+		}
+		y, _ = find(46)
+		check("inactive colour is dimmed", !y.Active && y.Color == "#675A09", "%+v", y)
+		var execEvents int
+		var mu sync.Mutex
+		_ = c.OnExecChanged(func(grid int) {
+			if grid == 1 {
+				mu.Lock()
+				execEvents++
+				mu.Unlock()
+			}
+		})
+		noErr("touch yellow", c.ExecPress(1, 46, true))
+		_ = c.ExecPress(1, 46, false)
+		settle()
+		y, _ = find(46)
+		check("yellow active, full colour", y.Active && y.Color == "#CBB212", "%+v", y)
+		_ = c.ExecPress(1, 46, true)
+		_ = c.ExecPress(1, 46, false)
+		settle()
+		y, _ = find(46)
+		check("second touch toggles off", !y.Active, "%+v", y)
+		mu.Lock()
+		check("exec.changed events", execEvents >= 2, "%d", execEvents)
+		mu.Unlock()
+		noErr("hold flash", c.ExecPress(1, 43, true))
+		settle()
+		f, _ := find(43)
+		check("flash on while held", f.Flash && f.Active, "%+v", f)
+		_ = c.ExecPress(1, 43, false)
+		settle()
+		f, _ = find(43)
+		check("flash off on release", !f.Active, "%+v", f)
+		noErr("exec.activate", c.ExecActivate(1, 46))
+		settle()
+		y, _ = find(46)
+		check("activate", y.Active, "%+v", y)
+		noErr("exec.release", c.ExecRelease(1, 46))
+		settle()
+		y, _ = find(46)
+		check("release", !y.Active, "%+v", y)
+		check("empty cell refused", errCode(c.ExecPress(1, 5, true)) == -32602, "")
+		check("missing grid refused", errCode(c.ExecPress(99, 1, true)) == -32602, "")
+	}
+
 	if section("fader") {
 		_ = c.PlaybackLevel(1, 0)
 		pace()

@@ -27,6 +27,7 @@ namespace {
 void pollSelection();
 void pollPlaybacks();
 void pollChanges();
+void pollExec();
 QJsonObject cueJson(int pb, int index);
 
 constexpr int kApiVersion = 1;
@@ -43,7 +44,38 @@ enum ErrCode {
 
 // Events plugins can subscribe to (menu.triggered is always delivered to the item's owner).
 const char *const kEventNames[] = {"cue.go", "playback.released", "playback.level", "stack.changed", "cues.changed",
-                                   "programmer.changed", "selection.changed", "window.front", "menu.triggered"};
+                                   "programmer.changed", "selection.changed", "exec.changed", "window.front", "menu.triggered"};
+
+QString rgbHex(int rgb) { return QStringLiteral("#%1").arg(rgb & 0xffffff, 6, 16, QLatin1Char('0')).toUpper(); }
+
+QJsonObject execGridJson(const native::ExecGrid &g)
+{
+    QJsonArray items;
+    for (const native::ExecItem &e : g.items) {
+        QJsonObject o{{QStringLiteral("item"), e.index + 1},
+                      {QStringLiteral("row"), g.cols ? e.index / g.cols + 1 : 0},
+                      {QStringLiteral("col"), g.cols ? e.index % g.cols + 1 : 0},
+                      {QStringLiteral("height"), e.height},
+                      {QStringLiteral("type"), e.type},
+                      {QStringLiteral("label"), e.label},
+                      {QStringLiteral("target"), e.target},
+                      {QStringLiteral("name"), e.name},
+                      {QStringLiteral("text"), e.text},
+                      {QStringLiteral("active"), e.active},
+                      {QStringLiteral("flash"), e.flash},
+                      {QStringLiteral("solo"), e.solo},
+                      {QStringLiteral("color"), rgbHex(e.colour)},
+                      {QStringLiteral("baseColor"), rgbHex(e.baseColour)}};
+        if (e.bitmap) o.insert(QStringLiteral("bitmap"), true);
+        if (qEnvironmentVariableIntValue("MAGICPLUG_DEBUG") == 1) {
+            o.insert(QStringLiteral("info"), QString::fromLatin1(e.info.toHex()));
+            o.insert(QStringLiteral("raw"), QString::fromLatin1(e.raw.toHex()));
+        }
+        items << o;
+    }
+    return QJsonObject{{QStringLiteral("grid"), g.grid}, {QStringLiteral("exists"), g.exists}, {QStringLiteral("name"), g.name},
+                       {QStringLiteral("cols"), g.cols}, {QStringLiteral("rows"), g.rows}, {QStringLiteral("items"), items}};
+}
 
 // MagicQ playback level 0..256 -> whole percent, as playback.get reports it.
 int levelPercent(int raw) { return qRound(qBound(0, raw, 256) * 100.0 / 256.0); }
@@ -308,7 +340,7 @@ void handle(Client *c, const QByteArray &line)
                                                    QStringLiteral("selection.add"), QStringLiteral("selection.remove"),
                                                    QStringLiteral("selection.clear"), QStringLiteral("selection.group"),
                                                    QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"), QStringLiteral("programmer.get"), QStringLiteral("playback.get"), QStringLiteral("playback.go"), QStringLiteral("playback.release"),
-                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("cue.record"), QStringLiteral("cue.update"), QStringLiteral("cue.set"), QStringLiteral("cue.get"), QStringLiteral("cue.create"), QStringLiteral("stack.add"), QStringLiteral("stack.remove"), QStringLiteral("cue.delete"), QStringLiteral("plugins.list"),
+                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("cue.record"), QStringLiteral("cue.update"), QStringLiteral("cue.set"), QStringLiteral("cue.get"), QStringLiteral("cue.create"), QStringLiteral("stack.add"), QStringLiteral("stack.remove"), QStringLiteral("cue.delete"), QStringLiteral("exec.get"), QStringLiteral("exec.press"), QStringLiteral("exec.activate"), QStringLiteral("exec.release"), QStringLiteral("plugins.list"),
                                                    QStringLiteral("plugins.start"), QStringLiteral("plugins.stop"), QStringLiteral("plugins.restart"), QStringLiteral("plugins.reload"),
                                                    QStringLiteral("subscribe"), QStringLiteral("unsubscribe"),
                                                    QStringLiteral("menu.add"), QStringLiteral("menu.remove"),
@@ -520,6 +552,29 @@ void handle(Client *c, const QByteArray &line)
         if (r == native::PbResult::Locked) return fail(c, id, NotPermitted, pbError(r));
         if (r != native::PbResult::Ok) return fail(c, id, Unavailable, native::status());
         log(QStringLiteral("plugin %1: cue.delete Q%2").arg(who(c)).arg(q));
+        return reply(c, id, QJsonObject{});
+    }
+    if (method == QLatin1String("exec.get")) {
+        const int grid = p.value(QStringLiteral("grid")).toInt(1);
+        if (grid < 1 || grid > 100) return fail(c, id, InvalidParams, QStringLiteral("grid: 1..100"));
+        native::ExecGrid g;
+        if (!native::execGrid(grid, &g)) return fail(c, id, Unavailable, native::status());
+        return reply(c, id, execGridJson(g));
+    }
+    if (method == QLatin1String("exec.press") || method == QLatin1String("exec.activate") || method == QLatin1String("exec.release")) {
+        const int grid = p.value(QStringLiteral("grid")).toInt(0);
+        const int item = p.value(QStringLiteral("item")).toInt(0);
+        if (grid < 1 || grid > 100 || item < 1) return fail(c, id, InvalidParams, QStringLiteral("grid: 1..100, item: 1.."));
+        if (!takeToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many actions per second"));
+        const bool down = p.value(QStringLiteral("down")).toBool(true);
+        const native::ExecAction a = method == QLatin1String("exec.press")      ? (down ? native::ExecAction::Down : native::ExecAction::Up)
+                                     : method == QLatin1String("exec.activate") ? native::ExecAction::Activate
+                                                                                : native::ExecAction::Release;
+        const native::PbResult r = native::execPress(grid, item - 1, a);
+        if (r == native::PbResult::NoStack) return fail(c, id, InvalidParams, QStringLiteral("no exec grid %1").arg(grid));
+        if (r == native::PbResult::BadCue) return fail(c, id, InvalidParams, QStringLiteral("grid %1 has no item %2").arg(grid).arg(item));
+        if (r == native::PbResult::Locked) return fail(c, id, NotPermitted, pbError(r));
+        if (r != native::PbResult::Ok) return fail(c, id, Unavailable, native::status());
         return reply(c, id, QJsonObject{});
     }
     if (method == QLatin1String("cue.get")) {
@@ -811,6 +866,9 @@ void start()
     QObject::connect(poll, &QTimer::timeout, g_server, pollSelection);
     poll->start(250);
     QObject::connect(poll, &QTimer::timeout, g_server, pollChanges);
+    auto execPoll = new QTimer(g_server);
+    QObject::connect(execPoll, &QTimer::timeout, g_server, pollExec);
+    execPoll->start(50);
     auto pbPoll = new QTimer(g_server);
     pbPoll->setTimerType(Qt::PreciseTimer);
     QObject::connect(pbPoll, &QTimer::timeout, g_server, pollPlaybacks);
@@ -962,6 +1020,37 @@ void pollChanges()
     } else {
         haveProg = false;
     }
+}
+}
+
+namespace {
+// Every 50 ms while subscribed: one exec.changed per grid whose items (state, colour, text, layout) changed.
+void pollExec()
+{
+    static QHash<int, size_t> last;
+    static bool have = false;
+    if (!anySubscribed({"exec.changed"})) { have = false; last.clear(); return; }
+    QHash<int, size_t> now;
+    for (int grid = 1; grid <= 100; ++grid) {
+        native::ExecGrid g;
+        if (!native::execGrid(grid, &g) || !g.exists) continue;
+        size_t h = qHashMulti(0, g.cols, g.rows, g.name);
+        for (const native::ExecItem &e : std::as_const(g.items))
+            h = qHashMulti(h, e.index, e.type, e.target, e.name, e.text, e.active, e.colour, e.height, e.flash, e.solo);
+        now.insert(grid, h);
+    }
+    if (have) {
+        QSet<int> grids;
+        for (auto it = now.cbegin(); it != now.cend(); ++it) grids.insert(it.key());
+        for (auto it = last.cbegin(); it != last.cend(); ++it) grids.insert(it.key());
+        QList<int> sorted(grids.cbegin(), grids.cend());
+        std::sort(sorted.begin(), sorted.end());
+        for (int grid : sorted)
+            if (now.value(grid, 0) != last.value(grid, 0) || now.contains(grid) != last.contains(grid))
+                emitEvent(QStringLiteral("exec.changed"), QJsonObject{{QStringLiteral("grid"), grid}});
+    }
+    last = now;
+    have = true;
 }
 }
 

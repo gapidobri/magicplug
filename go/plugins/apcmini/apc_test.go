@@ -16,53 +16,44 @@ func TestPadNote(t *testing.T) {
 	}
 }
 
-func TestLeds(t *testing.T) {
-	pbs := []pbState{{active: true, cues: 3, index: 1}, {cues: 10}}
-	l := leds(pbs, 0)
-	want := map[byte]led{
-		padNote(0, 0):  {padDim, colWhite},
-		padNote(0, 1):  {padFull, colGreen},
-		padNote(0, 2):  {padMid, colAmber},
-		padNote(0, 3):  {noteOn, colOff},
-		padNote(1, 7):  {padDim, colWhite},
-		trackFirst:     {noteOn, ledOn},
-		trackFirst + 1: {noteOn, ledOff},
-		scrollUp:       {noteOn, ledOff},
-		scrollDwn:      {noteOn, ledOn},
-	}
-	for n, w := range want {
-		if l[n] != w {
-			t.Errorf("note %#x = %+v, want %+v", n, l[n], w)
+func TestNearestVelocity(t *testing.T) {
+	for _, tc := range []struct {
+		rgb  int
+		want byte
+	}{
+		{0x0040FF, 41}, {0xCBB212, 13}, {0x246E20, 17}, {0xA10473, 53}, {0xBB0030, 57}, {0xFFFFFF, 3}, {0, 3},
+	} {
+		if got := nearestVelocity(tc.rgb); got != tc.want {
+			t.Errorf("%06X -> %d, want %d", tc.rgb, got, tc.want)
 		}
 	}
-	if len(l) != 64+8+8 {
-		t.Errorf("%d LEDs", len(l))
+}
+
+func TestGridAndLeds(t *testing.T) {
+	cells := gridCells(8, []execItem{
+		{item: 1, row: 1, col: 1, height: 1, color: 0x246E20},
+		{item: 32, row: 4, col: 8, height: 4, active: true, color: 0x0040FF},
+		{item: 99, row: 9, col: 1, height: 1}, // outside the pads
+	})
+	if cells[0][0].item != 1 || cells[3][7].item != 32 || cells[6][7].item != 32 || cells[7][7].item != 0 {
+		t.Fatalf("cells %+v", cells)
 	}
-	l = leds(pbs, 8)
-	if l[padNote(1, 1)] != (led{padDim, colWhite}) || l[padNote(1, 2)] != (led{noteOn, colOff}) || l[scrollUp].vel != ledOn || l[scrollDwn].vel != ledOff {
-		t.Errorf("page 2 wrong")
+	l := leds(cells, [pbCount]bool{true}, 0x90)
+	if l[padNote(0, 0)] != (led{0x90, 17}) || l[padNote(7, 5)] != (led{padFull, 41}) || l[padNote(1, 0)] != (led{noteOn, colOff}) {
+		t.Fatalf("leds wrong: %+v %+v", l[padNote(0, 0)], l[padNote(7, 5)])
+	}
+	if l[trackFirst].vel != ledOn || l[trackFirst+1].vel != ledOff || len(l) != 80 {
+		t.Fatalf("track/scene wrong")
 	}
 }
 
 func TestDiff(t *testing.T) {
 	have := map[byte]led{}
-	want := leds([]pbState{{cues: 1}}, 0)
+	want := leds([rows][cols]cell{}, [pbCount]bool{}, 0x90)
 	if b := diff(have, want); len(b) != 3*len(want) {
 		t.Fatalf("first diff %d bytes", len(b))
 	}
 	if b := diff(have, want); len(b) != 0 {
 		t.Fatalf("second diff %d bytes", len(b))
-	}
-	want2 := leds([]pbState{{cues: 2}}, 0)
-	if b := diff(have, want2); len(b) != 3 || b[1] != padNote(0, 1) {
-		t.Fatalf("one-pad diff % x", b)
-	}
-}
-
-func TestMaxScroll(t *testing.T) {
-	for _, tc := range []struct{ cues, want int }{{0, 0}, {8, 0}, {9, 8}, {16, 8}, {17, 16}} {
-		if got := maxScroll([]pbState{{cues: tc.cues}}); got != tc.want {
-			t.Errorf("cues %d: %d, want %d", tc.cues, got, tc.want)
-		}
 	}
 }

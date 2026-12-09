@@ -33,7 +33,10 @@ event     {"event": "<name>", "data": {…}}
 | `stack.add` | `playback` (1..10), `q`, `cue?` (id; omit for the next free id) | `{cue, cues}`: puts cue store cue `q` on the playback as that cue id (MagicQ creates the cue stack if the playback has none). Error if the id exists |
 | `stack.remove` | `playback` (1..10), `cue` (id) | `{q, cues}`: removes the cue from the playback as the Cue Stack window does; the cue stays in the cue store as `q` |
 | `cue.delete` | `q` | deletes the cue from the cue store; refused while a cue stack step or FX uses it (`stack.remove` first) |
-| `fader.move` | `fader` (1..10), `level` (0..100 %) | `{position}`: moves the on-screen fader exactly like a drag (or a MIDI controller): MagicQ's pick-up applies, so the playback only follows once the fader passes its current level. Error 13 if the console is locked |
+| `exec.get` | `grid` (1..100, default 1) | `{grid, exists, name, cols, rows, items: [{item, row, col, height, type, label, target, name, text, active, flash, solo, color, baseColor, bitmap?}]}`: an exec grid = a page of the Execute window. `item` is the 1-based cell (row by row), `label` the letters MagicQ shows (CS, C, P, B, G, Q, F, M, I, ...), `color` the colour View Execute draws now (`#RRGGBB`, 51 % when inactive), `baseColor` the colour when active |
+| `exec.press` | `grid`, `item`, `down` (default true) | a finger on View Execute: send `down: true` then `down: false`. Items toggle on down; flash items are on while held. Same internals as the Execute window |
+| `exec.activate` / `exec.release` | `grid`, `item` | activate (no toggle) / release an item, as MagicQ's exec-grid playback buttons and the 74H remote code do |
+| `fader.move` | `fader` (1..10), `level` (0..100 %) | `{position}`: moves the on-screen fader exactly like a drag (or a MIDI controller): the level follows straight away. MagicQ's pick-up compares with the on-screen fader, which this call moves, so a hardware controller plugin needs its own pick-up (see `go/plugins/apcmini/pickup.go`). Error 13 if the console is locked |
 | `playback.jump` | `playback` (1..10), `cue` (id as shown) or `index` (0-based) | go to that cue |
 | `programmer.get` | none | `{heads: [{head, values: [{attr, name, value (0..255), fine?}, …]}, …]}`: the programmer contents, grouped by head, in programmer order. 16-bit attributes appear once, with `fine` holding the fine byte |
 | `selection.get` | none | `{heads: [101, 103, …]}`: selected head numbers in selection order |
@@ -64,6 +67,7 @@ matching `*.get` method.
 | `cues.changed` | `{created: [Q], changed: [Q], deleted: [Q]}` | cue store cues created, edited or deleted, batched per check; loading a show reports everything at once (250 ms) |
 | `programmer.changed` | `{heads, values}` | programmer contents changed; call `programmer.get` for them (250 ms) |
 | `selection.changed` | `{heads: [...]}` | selection changed (250 ms) |
+| `exec.changed` | `{grid}` | something View Execute shows in that grid changed: item state, colour, text, layout; call `exec.get` (50 ms) |
 | `window.front` | `{name}` e.g. `"Patch"`, `"Prog"`, `"Output"` | a MagicQ window came to the front |
 | `menu.triggered` | `{id}` | always delivered, to the plugin that added the item |
 

@@ -31,3 +31,6 @@ therefore grows by at most that one cue. **PB10 must stay empty** (used for the 
 The `cuecreate` section builds **PB3 cue 200** from the cue store and removes/deletes it again, leaving the show unchanged. The `cueedit` section edits PB3 cue 100.
 
 The `events` section builds and removes **PB3 cue 300** and moves **PB1** to 30 % and back, leaving the show unchanged.
+
+The `exec` section needs exec grid 1 of the test show: item 46 "yellow" (cue stack, colour yellow) and item 43
+"flash" (flash cue stack). It toggles them and leaves both off.

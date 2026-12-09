@@ -173,13 +173,34 @@ Binding g_cueDelete{"cue_delete", 0x10028b5d0, "f657bda9f44f01a9fd7b02a9fd830091
 // void cues_recount(): recount how many steps use each cue (cue+0x90).
 Binding g_cuesRecount{"cues_recount", 0x10028fd3c, "28c900f008210591092100910ae28452030000144a0500f1a00000542b8540f8"};
 
+// Execute window ("View Execute"): exec grids at 0x101bf55e0[1..100]. Grid: +0xc u16 cols, +0xe u16 rows,
+// +0x170 Item*[cols*rows], +0xb4 name[16]. Item: +1 flags, +6 u16 type, +8 u32 target, +0x18 name[16].
+// exec_activate / exec_release are what MagicQ's playback-button exec grids, exec groups and the 74H
+// Remote Protocol code call; they hand the item to the window that owns it (cue stacks, palettes, ...).
+Binding g_execActivate{"exec_activate", 0x100697df8, "e8aa00d008811791085960f8880300b4f657bda9f44f01a9fd7b02a9fd830091"};
+Binding g_execRelease{"exec_release", 0x100695b9c, "08ab009008811791085960f8680300b4ff0301d1f44f02a9fd7b03a9fdc30091"};
+// int exec_cell_info(int window 0x1b, uint grid, uint item, CellInfo *out, char *nameOut): what the
+// Execute window draws for an item (state, level, colour, text); also used by its remote feedback.
+Binding g_execCellInfo{"exec_cell_info", 0x10053d710, "880801f008a1049109d1208b280140f9680700b4f657bda9f44f01a9fd7b02a9"};
+// int exec_window_press(int window 0x1b, uint grid, uint item): the Execute window's own touch handler
+// (FUN_10053d924 on the window object): toggles, solos, opens the target as the UI does.
+// Flash items: the Execute window calls these on key down (0x13d -> flash_on) / up (0x13e -> flash_off)
+// for every item; both do nothing unless the item is a flash item.
+Binding g_execFlashUp{"exec_flash_off", 0x10069a484,
+    "c8aa00f008811791085960f8280200b4f657bda9f44f01a9fd7b02a9fd830091091940790a1d4079497d091b3f00096bc200005408b940f9155961f8550400b4"};
+Binding g_execFlashDown{"exec_flash_on", 0x10069a614,
+    "c8aa00f008811791085960f8280200b4f657bda9f44f01a9fd7b02a9fd830091091940790a1d4079497d091b3f00096bc200005408b940f9145961f8540500b4"};
+Binding g_execWindowPress{"exec_window_press", 0x10053d8e8, "880801f008a1049109d1208b280140f9280100b40a0540b9ea000034290540f9"};
+
 Binding *const kBindings[] = {&g_remoteExecLocal, &g_clearProgrammer, &g_resetProgCache, &g_selectHead,
                               &g_deselectHead, &g_deselectAll, &g_selectGroup, &g_markWindowsDirty,
                               &g_timingInit, &g_setAttr, &g_pbActivate, &g_pbGo, &g_pbRelease,
                               &g_pbSetLevel, &g_pbFaderFeedback, &g_pbGoToCue, &g_panelSetFader, &g_panelFaderInput,
                               &g_pbRecord, &g_cueSetChannel, &g_cuesRefresh, &g_cueChanged, &g_userMayEdit,
                               &g_freeQ, &g_cueAlloc, &g_cueSummary, &g_pbAddCue,
-                              &g_pbRemoveStep, &g_pbFixCueIndex, &g_stackChanged, &g_cueDelete, &g_cuesRecount};
+                              &g_pbRemoveStep, &g_pbFixCueIndex, &g_stackChanged, &g_cueDelete, &g_cuesRecount,
+                              &g_execActivate, &g_execRelease, &g_execCellInfo, &g_execWindowPress,
+                              &g_execFlashDown, &g_execFlashUp};
 
 // percent (0..100) -> intensity value, MagicQ's own table (used by 5H)
 constexpr uint64_t kPercentTable = 0x101e28989;
@@ -931,6 +952,164 @@ bool stackRevisions(StackRev out[kPlaybacks])
     return true;
 }
 
+namespace {
+constexpr uint64_t kExecGrids = 0x101bf55e0; // ExecGrid *[101]
+constexpr int kExecWindow = 0x1b;
+constexpr uint64_t kExecTypeColours = 0x100ae9620; // u32 RGB[25]: default colour of item types 2..26
+
+// Item colour as the Execute window computes it (FUN_10053fee4): item byte 0 picks a colour,
+// 0 = the type's default.
+int execBaseColour(int colourIdx, int type)
+{
+    switch (colourIdx) {
+    case 0: {
+        uint32_t c = 0x0099a3;
+        if (type >= 2 && type <= 26) rd(kExecTypeColours + uint64_t(g_slide) + uint64_t(type - 2) * 4, &c);
+        return int(c & 0xffffff);
+    }
+    case 1: return 0xbb0030;
+    case 3: return 0x0047bb;
+    case 4: return 0x0099a3;
+    case 5: return 0xa10473;
+    case 6: return 0xbb5c00;
+    case 7: return 0xa8476a;
+    case 8: return 0x804e02;
+    case 9: return 0xcbb212;
+    case 10: return 0x049672;
+    case 11: return 0xffffff;
+    default: return 0x246e20;
+    }
+}
+
+// Inactive items are drawn at 51 % (FUN_10062cbe0(0.51), truncating).
+int execDim(int rgb)
+{
+    auto ch = [&](int s) { return int(((rgb >> s) & 0xff) * 0.51) << s; };
+    return ch(16) | ch(8) | ch(0);
+}
+
+QString execLabel(int type, int target)
+{
+    switch (type) { // the letters MagicQ draws in the cell corner (FUN_10053d244)
+    case 1: return QStringLiteral("M");
+    case 2: return QStringLiteral("CS");
+    case 3: return QStringLiteral("Q");
+    case 4: return QStringLiteral("F");
+    case 5: return QStringLiteral("G");
+    case 6: return QStringLiteral("C");
+    case 7: return QStringLiteral("B");
+    case 8: return QStringLiteral("P");
+    case 0xb: return QStringLiteral("SP");
+    case 0xd: return QStringLiteral("ST");
+    case 0xf: return QStringLiteral("I");
+    case 0x14: return target - 10u < 0x28u ? QStringLiteral("PB") : (target & ~1) == 6 ? QStringLiteral("TIME") : QStringLiteral("TC");
+    default: return QString();
+    }
+}
+
+uint64_t execGridPtr(int grid)
+{
+    uint64_t g = 0;
+    if (grid < 1 || grid > 100) return 0;
+    rd(kExecGrids + uint64_t(g_slide) + uint64_t(grid) * 8, &g);
+    return g;
+}
+} // namespace
+
+bool execGrid(int grid, ExecGrid *out)
+{
+    *out = ExecGrid{};
+    out->grid = grid;
+    if (!ready({&g_execCellInfo}, "execGrid") || !onGuiThread("execGrid")) return false;
+    const uint64_t g = execGridPtr(grid);
+    if (!g) return true; // no such grid: empty
+    uint16_t cols = 0, rows = 0;
+    uint64_t items = 0;
+    char name[17] = {};
+    if (!rd(g + 0xc, &cols) || !rd(g + 0xe, &rows) || !rd(g + 0x170, &items) || !safeRead(g + 0xb4, name, 16))
+        return false;
+    out->exists = true;
+    out->cols = cols;
+    out->rows = rows;
+    out->name = QString::fromLatin1(name, int(qstrnlen(name, 16))).trimmed();
+    for (int i = 0; i < int(cols) * int(rows) && items; ++i) {
+        uint64_t it = 0;
+        if (!rd(items + uint64_t(i) * 8, &it) || !it) continue;
+        ExecItem e;
+        e.index = i;
+        uint8_t flags = 0, colourIdx = 0, extraRows = 0;
+        uint16_t type = 0;
+        uint32_t target = 0;
+        uint64_t bitmap = 0;
+        char iname[17] = {};
+        rd(it + 0, &colourIdx);
+        rd(it + 3, &extraRows);
+        rd(it + 0x38, &bitmap);
+        rd(it + 1, &flags);
+        rd(it + 6, &type);
+        rd(it + 8, &target);
+        safeRead(it + 0x18, iname, 16);
+        e.flags = flags;
+        e.type = type;
+        e.target = int(target);
+        e.name = QString::fromLatin1(iname, int(qstrnlen(iname, 16))).trimmed();
+        {
+            uint8_t rawItem[0x60] = {};
+            safeRead(it, rawItem, sizeof rawItem);
+            e.raw = QByteArray(reinterpret_cast<const char *>(rawItem), sizeof rawItem);
+        }
+        alignas(8) uint8_t info[0x200] = {};
+        char nameOut[256] = {};
+        fn<int (*)(int, uint32_t, uint32_t, void *, char *)>(g_execCellInfo)(kExecWindow, uint32_t(grid), uint32_t(i), info, nameOut);
+        e.info = QByteArray(reinterpret_cast<const char *>(info), 0x90);
+        uint16_t level = 0, iflags = 0;
+        int32_t value = 0, state = 0;
+        memcpy(&level, info + 0, 2);
+        memcpy(&iflags, info + 2, 2);
+        memcpy(&value, info + 4, 4);
+        memcpy(&state, info + 8, 4);
+        e.level = level;
+        e.infoFlags = iflags;
+        e.infoValue = value;
+        e.state = state;
+        e.text = QString::fromLatin1(reinterpret_cast<const char *>(info + 0x3c), int(qstrnlen(reinterpret_cast<const char *>(info + 0x3c), 40))).trimmed();
+        e.height = extraRows + 1;
+        e.flash = flags & 0x02;
+        e.solo = flags & 0x04;
+        e.label = execLabel(type, int(target));
+        e.baseColour = execBaseColour(colourIdx, type);
+        e.active = state == 1;
+        e.colour = (type == 0xe || e.active) ? e.baseColour : execDim(e.baseColour);
+        e.bitmap = bitmap != 0;
+        out->items << e;
+    }
+    return true;
+}
+
+PbResult execPress(int grid, int item, ExecAction action)
+{
+    if (!ready({&g_execActivate, &g_execRelease, &g_execWindowPress, &g_execFlashDown, &g_execFlashUp}, "execPress") || !onGuiThread("execPress")) return PbResult::Unavailable;
+    uint8_t locked = 0;
+    if (rd(kConsoleLocked + uint64_t(g_slide), &locked) && locked) return PbResult::Locked;
+    const uint64_t g = execGridPtr(grid);
+    if (!g) return PbResult::NoStack;
+    uint16_t cols = 0, rows = 0;
+    uint64_t items = 0, it = 0;
+    if (!rd(g + 0xc, &cols) || !rd(g + 0xe, &rows) || !rd(g + 0x170, &items)) return PbResult::Unavailable;
+    if (item < 0 || item >= int(cols) * int(rows) || !rd(items + uint64_t(item) * 8, &it) || !it) return PbResult::BadCue;
+    switch (action) {
+    case ExecAction::Down: // as the Execute window: key down, then the click
+        fn<int (*)(uint32_t, uint32_t)>(g_execFlashDown)(uint32_t(grid), uint32_t(item));
+        fn<int (*)(int, uint32_t, uint32_t)>(g_execWindowPress)(kExecWindow, uint32_t(grid), uint32_t(item));
+        break;
+    case ExecAction::Up: fn<int (*)(uint32_t, uint32_t)>(g_execFlashUp)(uint32_t(grid), uint32_t(item)); break;
+    case ExecAction::Activate: fn<int (*)(uint32_t, uint32_t)>(g_execActivate)(uint32_t(grid), uint32_t(item)); break;
+    case ExecAction::Release: fn<int (*)(uint32_t, uint32_t)>(g_execRelease)(uint32_t(grid), uint32_t(item)); break;
+    }
+    if (g_markWindowsDirty.fn) fn<void (*)()>(g_markWindowsDirty)();
+    return PbResult::Ok;
+}
+
 int slotQ(uint64_t slot) { return slot ? int((slot - kCueStore - uint64_t(g_slide)) / 8) : 0; }
 
 int cueQ(int pb1, double cueId)
@@ -1012,6 +1191,8 @@ QByteArray debugRead(uint64_t base, bool deref, qint64 offset, int len, QString 
     return buf;
 }
 #else
+bool execGrid(int grid, ExecGrid *out) { *out = ExecGrid{}; out->grid = grid; return false; }
+PbResult execPress(int, int, ExecAction) { return PbResult::Unavailable; }
 int cueQ(int, double) { return 0; }
 PbResult removeStep(int, double, int *q) { *q = 0; return PbResult::Unavailable; }
 PbResult deleteCue(int) { return PbResult::Unavailable; }

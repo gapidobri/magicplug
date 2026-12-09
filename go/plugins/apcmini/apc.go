@@ -1,5 +1,10 @@
 package main
 
+import (
+	"strconv"
+	"strings"
+)
+
 // APC mini mk2 MIDI map (Akai "APC mini mk2 Communication Protocol").
 const (
 	padFirst   = 0x00 // 8x8 pads: 0x00 bottom-left .. 0x3F top-right, rows of 8
@@ -13,29 +18,22 @@ const (
 	cc      = 0xB0
 
 	// Pad LED: Note On, the channel picks brightness/behaviour, the velocity picks the colour.
-	padDim    = 0x91 // 25 %
-	padMid    = 0x93 // 65 %
-	padFull   = 0x96 // 100 %
-	padPulse  = 0x99 // pulsing 1/4
-	colOff    = 0
-	colWhite  = 3
-	colGreen  = 21
-	colAmber  = 9
-	colRed    = 5
-	ledOn     = 1 // track/scene buttons: velocity 0 off, 1 on, 2 blink
-	ledOff    = 0
-	cols      = 8
-	rows      = 8
-	pbCount   = 8 // pad columns = playbacks 1..8
-	faderCnt  = 9 // faders 1..9 (MagicQ allows plugins faders 1..10)
-	scrollUp  = sceneFirst
-	scrollDwn = sceneFirst + 1
+	padFull  = 0x96 // 100 %: active
+	colOff   = 0
+	colWhite = 3
+	ledOn    = 1 // track/scene buttons: velocity 0 off, 1 on, 2 blink
+	ledOff   = 0
+	cols     = 8
+	rows     = 8
+	pbCount  = 8 // track buttons = playbacks 1..8
+	faderCnt = 9 // faders 1..9 (MagicQ allows plugins faders 1..10)
 )
 
-type pbState struct {
+// cell is what one pad shows and triggers.
+type cell struct {
+	item   int // exec item (1-based), 0 = empty
 	active bool
-	cues   int // cues in the stack
-	index  int // current cue (0-based) while active
+	color  int // RGB (item's colour when active)
 }
 
 // led is what a button shows: the Note On status byte and velocity.
@@ -50,68 +48,112 @@ func padPos(note byte) (c, r int) {
 	return n % cols, rows - 1 - n/cols
 }
 
-// maxScroll is the largest row offset that still shows cues (pages of 8 rows).
-func maxScroll(pbs []pbState) int {
-	m := 0
-	for _, p := range pbs {
-		if p.cues > m {
-			m = p.cues
+// gridCells lays the top-left 8x8 of an exec grid onto the pads; tall items (faders) fill the
+// cells under them.
+func gridCells(gridCols int, items []execItem) [rows][cols]cell {
+	var out [rows][cols]cell
+	for _, it := range items {
+		c, r := it.col-1, it.row-1
+		for h := 0; h < max(it.height, 1); h++ {
+			if c >= 0 && c < cols && r+h >= 0 && r+h < rows {
+				out[r+h][c] = cell{item: it.item, active: it.active, color: it.color}
+			}
 		}
 	}
-	if m <= rows {
-		return 0
-	}
-	return (m - 1) / rows * rows
+	return out
 }
 
-// leds returns what every button should show. pbs[0] is playback 1.
-//
-//	pad: no cue = off, cue = dim white, current cue = green, next cue = amber
-//	(an inactive playback's current position is not shown)
-//	track button: on while the playback is active
-//	scene 1/2: on when you can scroll up/down
-func leds(pbs []pbState, scroll int) map[byte]led {
-	out := make(map[byte]led, rows*cols+16)
-	for c := 0; c < cols; c++ {
-		var p pbState
-		if c < len(pbs) {
-			p = pbs[c]
+type execItem struct {
+	item, row, col, height int
+	active                 bool
+	color                  int
+}
+
+// parseColor turns "#RRGGBB" into an int (-1 if invalid).
+func parseColor(s string) int {
+	v, err := strconv.ParseUint(strings.TrimPrefix(s, "#"), 16, 32)
+	if err != nil {
+		return -1
+	}
+	return int(v)
+}
+
+// apcPalette: saturated colours of the APC mini mk2 velocity palette (velocity -> RGB).
+var apcPalette = []struct {
+	vel byte
+	rgb int
+}{
+	{3, 0xFFFFFF}, {5, 0xFF0000}, {60, 0xFF1500}, {9, 0xFF5400}, {13, 0xFFFF00}, {17, 0x54FF00},
+	{21, 0x00FF00}, {29, 0x00FF55}, {33, 0x00FF99}, {37, 0x00A9FF}, {41, 0x0055FF}, {45, 0x0000FF},
+	{49, 0x5400FF}, {53, 0xFF00FF}, {57, 0xFF0054},
+}
+
+// nearestVelocity picks the palette colour closest in hue to rgb (brightness comes from the channel).
+func nearestVelocity(rgb int) byte {
+	r, g, b := float64(rgb>>16&255), float64(rgb>>8&255), float64(rgb&255)
+	m := max(r, g, b)
+	if m == 0 {
+		return colWhite
+	}
+	r, g, b = r*255/m, g*255/m, b*255/m // full brightness, keep the hue
+	best, bestD := byte(colWhite), -1.0
+	for _, p := range apcPalette {
+		pr, pg, pb := float64(p.rgb>>16&255), float64(p.rgb>>8&255), float64(p.rgb&255)
+		d := (r-pr)*(r-pr) + (g-pg)*(g-pg) + (b-pb)*(b-pb)
+		if bestD < 0 || d < bestD {
+			best, bestD = p.vel, d
 		}
-		for r := 0; r < rows; r++ {
-			i := scroll + r
+	}
+	return best
+}
+
+// dimChannel maps the -dim percentage to the Note On channel for inactive pads.
+func dimChannel(pct int) byte {
+	switch {
+	case pct <= 10:
+		return 0x90
+	case pct <= 25:
+		return 0x91
+	case pct <= 50:
+		return 0x92
+	default:
+		return 0x93 // 65 %
+	}
+}
+
+// leds returns what every button shows: pads = the exec grid (colour of the item, full when
+// active, dim (channel) when not); track buttons lit while their playback is active; scene buttons off.
+func leds(cells [rows][cols]cell, pbActive [pbCount]bool, dim byte) map[byte]led {
+	out := make(map[byte]led, rows*cols+16)
+	for r := 0; r < rows; r++ {
+		for c := 0; c < cols; c++ {
+			x := cells[r][c]
 			l := led{noteOn, colOff}
-			switch {
-			case i >= p.cues:
-			case p.active && i == p.index:
-				l = led{padFull, colGreen}
-			case p.active && i == p.index+1:
-				l = led{padMid, colAmber}
-			default:
-				l = led{padDim, colWhite}
+			if x.item != 0 {
+				l = led{dim, nearestVelocity(x.color)}
+				if x.active {
+					l.status = padFull
+				}
 			}
 			out[padNote(c, r)] = l
 		}
+	}
+	for i := 0; i < pbCount; i++ {
 		v := byte(ledOff)
-		if p.active {
+		if pbActive[i] {
 			v = ledOn
 		}
-		out[byte(trackFirst+c)] = led{noteOn, v}
+		out[byte(trackFirst+i)] = led{noteOn, v}
 	}
 	for s := 0; s < 8; s++ {
 		out[byte(sceneFirst+s)] = led{noteOn, ledOff}
-	}
-	if scroll > 0 {
-		out[scrollUp] = led{noteOn, ledOn}
-	}
-	if scroll < maxScroll(pbs) {
-		out[scrollDwn] = led{noteOn, ledOn}
 	}
 	return out
 }
 
 // allOff is every LED switched off.
 func allOff() map[byte]led {
-	out := leds(nil, 0)
+	out := leds([rows][cols]cell{}, [pbCount]bool{}, 0x90)
 	for k := range out {
 		out[k] = led{noteOn, 0}
 	}

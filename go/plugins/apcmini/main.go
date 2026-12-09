@@ -1,12 +1,12 @@
-// apcmini: the Akai APC mini mk2 as a MagicQ playback controller.
+// apcmini: the Akai APC mini mk2 as a MagicQ controller.
 //
-//	Faders 1-8 + master  -> MagicQ faders 1-9 (moves the on-screen fader; MagicQ's pick-up applies)
-//	Pad columns 1-8      -> playbacks 1-8; each row is a cue (top row = first cue on the page).
-//	                        Press a pad to run that cue (starts the playback if it is off).
-//	Track buttons        -> Go on that playback; Shift + track button = Release.
-//	                        Lit while the playback is active.
-//	Scene buttons 1 / 2  -> previous / next page of cues (lit when there is one).
-//	Pad colours          -> dim white = cue, green = current cue, amber = next cue.
+//	Pads                 -> exec grid (Execute window page) 1, top-left 8x8, in the colours View
+//	                        Execute shows: full brightness when active, 10 % (-dim) when not. A pad works
+//	                        like a finger on View Execute: items toggle, flash items act while held.
+//	Faders 1-8 + master  -> MagicQ faders 1-9 (moves the on-screen fader). Pick-up: a fader only
+//	                        takes over once it reaches the playback's level, and lets go when the
+//	                        level is changed elsewhere (screen, cue, another plugin).
+//	Track buttons        -> Go on playbacks 1-8; Shift + track button = Release. Lit while active.
 //
 // The plugin finds the controller by name ("APC mini mk2"), so it can be plugged in or out at
 // any time. Turn off MagicQ's own APC support (Setup -> MIDI) so the two don't both react.
@@ -14,6 +14,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"log"
 	"os"
 	"os/signal"
@@ -25,7 +26,11 @@ import (
 	"magicplug/magicplug"
 )
 
-const deviceName = "apc mini mk2"
+var (
+	deviceName = flag.String("device", "apc mini mk2", "MIDI port name to look for (case-insensitive substring)")
+	execGridNo = flag.Int("grid", 1, "exec grid (Execute window page) shown on the pads")
+	dimPct     = flag.Int("dim", 10, "brightness of inactive pads in percent: 10, 25, 50 or 65")
+)
 
 type device struct {
 	in, out coremidi.Endpoint
@@ -37,24 +42,31 @@ type plugin struct {
 	actions chan func() // MagicQ calls, run in order off the MIDI thread
 
 	mu     sync.Mutex
-	pbs    [pbCount]pbState
-	scroll int
+	active [pbCount]bool    // playback 1..8 active (track button LEDs)
+	cells  [rows][cols]cell // exec grid on the pads
+	held   map[byte]int     // pad note -> exec item pressed down
 	shift  bool
 	dev    *device
 	shown  map[byte]led // LEDs as last sent
 	dirty  bool
 	fader  [faderCnt]float64
 	fdirty [faderCnt]bool
+	pick   [faderCnt]pickup
 }
 
 func main() {
+	flag.Parse()
 	log.SetFlags(0)
 	log.SetPrefix("apcmini: ")
-	c, err := magicplug.Dial("apcmini")
+	name := "apcmini"
+	if *deviceName != "apc mini mk2" {
+		name += " (" + *deviceName + ")"
+	}
+	c, err := magicplug.Dial(name)
 	if err != nil {
 		log.Fatal(err)
 	}
-	p := &plugin{c: c, actions: make(chan func(), 64), shown: map[byte]led{}}
+	p := &plugin{c: c, actions: make(chan func(), 64), shown: map[byte]led{}, held: map[byte]int{}}
 	go func() {
 		for f := range p.actions {
 			f()
@@ -90,20 +102,57 @@ func (p *plugin) subscribe() {
 			log.Fatal(err)
 		}
 	}
-	must(p.c.OnCueGo(func(e magicplug.CueGo) {
-		p.update(e.Playback, func(s *pbState) { s.active, s.index, s.cues = true, e.Index, e.Cues })
+	must(p.c.OnCueGo(func(e magicplug.CueGo) { p.setActive(e.Playback, true) }))
+	must(p.c.OnPlaybackReleased(func(pb int) { p.setActive(pb, false) }))
+	must(p.c.OnPlaybackLevel(func(pb int, level float64) {
+		if pb >= 1 && pb <= faderCnt {
+			p.mu.Lock()
+			p.pick[pb-1].levelChanged(level, time.Now())
+			p.mu.Unlock()
+		}
 	}))
-	must(p.c.OnPlaybackReleased(func(pb int) { p.update(pb, func(s *pbState) { s.active = false }) }))
-	must(p.c.OnStackChanged(func(pb, cues int) { p.update(pb, func(s *pbState) { s.cues = cues }) }))
+	must(p.c.OnExecChanged(func(grid int) {
+		if grid == *execGridNo {
+			p.queueRead()
+		}
+	}))
 }
 
-func (p *plugin) update(pb int, f func(*pbState)) {
+func (p *plugin) setActive(pb int, on bool) {
 	if pb < 1 || pb > pbCount {
 		return
 	}
 	p.mu.Lock()
-	f(&p.pbs[pb-1])
-	p.clampScroll()
+	p.active[pb-1] = on
+	p.dirty = true
+	p.mu.Unlock()
+}
+
+// queueRead re-reads the exec grid (off the event goroutine, in order with pad presses).
+func (p *plugin) queueRead() {
+	select {
+	case p.actions <- p.readGrid:
+	default:
+	}
+}
+
+func (p *plugin) readGrid() {
+	g, err := p.c.Exec(*execGridNo)
+	if err != nil {
+		p.logf("exec.get %d: %v", *execGridNo, err)
+		return
+	}
+	var items []execItem
+	for _, it := range g.Items {
+		col := parseColor(it.BaseColor)
+		if col < 0 {
+			col = 0xFFFFFF
+		}
+		items = append(items, execItem{item: it.Item, row: it.Row, col: it.Col, height: it.Height, active: it.Active, color: col})
+	}
+	cells := gridCells(g.Cols, items)
+	p.mu.Lock()
+	p.cells = cells
 	p.dirty = true
 	p.mu.Unlock()
 }
@@ -116,21 +165,23 @@ func (p *plugin) resync() {
 		return
 	}
 	p.mu.Lock()
-	p.pbs = [pbCount]pbState{}
+	p.active = [pbCount]bool{}
+	levels := [faderCnt]float64{}
 	for _, b := range all {
 		if b.Playback >= 1 && b.Playback <= pbCount {
-			p.pbs[b.Playback-1] = pbState{active: b.Active, cues: b.Cues, index: b.Index}
+			p.active[b.Playback-1] = b.Active
+		}
+		if b.Playback >= 1 && b.Playback <= faderCnt {
+			levels[b.Playback-1] = float64(b.Level)
 		}
 	}
-	p.clampScroll()
+	for i := range p.pick {
+		p.pick[i].reset(levels[i])
+		p.fdirty[i] = false
+	}
 	p.dirty = true
 	p.mu.Unlock()
-}
-
-func (p *plugin) clampScroll() {
-	if m := maxScroll(p.pbs[:]); p.scroll > m {
-		p.scroll = m
-	}
+	p.readGrid()
 }
 
 // ---- controller -----------------------------------------------------------------------------
@@ -145,8 +196,8 @@ func (p *plugin) deviceLoop() {
 			p.logf("%v", err)
 			return
 		}
-		in, okIn := coremidi.Find(srcs, deviceName, "control")
-		out, okOut := coremidi.Find(dsts, deviceName, "control")
+		in, okIn := coremidi.Find(srcs, *deviceName, "control")
+		out, okOut := coremidi.Find(dsts, *deviceName, "control")
 		p.mu.Lock()
 		dev := p.dev
 		p.mu.Unlock()
@@ -188,17 +239,16 @@ func (p *plugin) onMIDI(b []byte) {
 		switch {
 		case kind == cc && d1 >= faderFirst && d1 < faderFirst+faderCnt:
 			i := int(d1 - faderFirst)
+			v := float64(d2) * 100 / 127
 			p.mu.Lock()
-			p.fader[i], p.fdirty[i] = float64(d2)*100/127, true
+			if p.pick[i].moved(v, time.Now()) {
+				p.fader[i], p.fdirty[i] = v, true
+			}
 			p.mu.Unlock()
 		case kind == noteOn && d2 > 0:
 			p.press(d1)
 		case kind == noteOff || kind == noteOn:
-			if d1 == shiftNote {
-				p.mu.Lock()
-				p.shift = false
-				p.mu.Unlock()
-			}
+			p.release(d1)
 		}
 	})
 }
@@ -211,16 +261,10 @@ func (p *plugin) press(note byte) {
 		p.shift = true
 	case note < padFirst+rows*cols:
 		c, r := padPos(note)
-		pb, idx := c+1, p.scroll+r
-		if idx < p.pbs[c].cues {
-			// On an inactive playback a jump only sets the next cue; Go then starts it there.
-			start := !p.pbs[c].active
-			p.queue(func() error {
-				if err := p.c.PlaybackJumpIndex(pb, idx); err != nil || !start {
-					return err
-				}
-				return p.c.PlaybackGo(pb)
-			}, "jump PB%d cue #%d", pb, idx+1)
+		if it := p.cells[r][c].item; it != 0 {
+			p.held[note] = it
+			grid := *execGridNo
+			p.queue(func() error { return p.c.ExecPress(grid, it, true) }, "exec %d/%d", grid, it)
 		}
 	case note >= trackFirst && note < trackFirst+pbCount:
 		pb := int(note-trackFirst) + 1
@@ -229,12 +273,21 @@ func (p *plugin) press(note byte) {
 		} else {
 			p.queue(func() error { return p.c.PlaybackGo(pb) }, "go PB%d", pb)
 		}
-	case note == scrollUp && p.scroll > 0:
-		p.scroll -= rows
-		p.dirty = true
-	case note == scrollDwn && p.scroll < maxScroll(p.pbs[:]):
-		p.scroll += rows
-		p.dirty = true
+	}
+}
+
+func (p *plugin) release(note byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case note == shiftNote:
+		p.shift = false
+	case note < padFirst+rows*cols:
+		if it, ok := p.held[note]; ok {
+			delete(p.held, note)
+			grid := *execGridNo
+			p.queue(func() error { return p.c.ExecPress(grid, it, false) }, "exec %d/%d up", grid, it)
+		}
 	}
 }
 
@@ -263,7 +316,7 @@ func (p *plugin) outputLoop() {
 		var msgs []byte
 		var dst coremidi.Endpoint
 		if p.dev != nil && p.dirty {
-			msgs, dst, p.dirty = diff(p.shown, leds(p.pbs[:], p.scroll)), p.dev.out, false
+			msgs, dst, p.dirty = diff(p.shown, leds(p.cells, p.active, dimChannel(*dimPct))), p.dev.out, false
 		}
 		p.mu.Unlock()
 

@@ -103,7 +103,8 @@ PbResult playbackJump(int pb, int cueIndex);    // go to cue by 0-based position
 int cueIndexById(int pb, double cueId);         // -1 if not found
 
 // Move on-screen fader 1..10 like a physical (non-motorised) fader, e.g. from a MIDI controller.
-// MagicQ's pick-up applies: the playback only follows once the fader passes its current level.
+// The level follows straight away: MagicQ's pick-up compares with the on-screen fader's position,
+// which this call sets, so hardware controllers need their own pick-up.
 // playbackLevel() is the other way: it sets the level and leaves the fader where it is.
 PbResult faderMove(int fader, double percent);
 int faderPosition(int fader); // 0..100 %, -1 if unavailable
@@ -138,6 +139,41 @@ CueEditResult setCueValuesQ(int q, const QList<CueValue> &values); // same, by c
 
 // Creates an empty cue in the cue store (default times, optional name ≤15 chars); returns its Q, 0 on failure.
 int createCue(const QString &name, PbResult *result);
+// ---- Execute window (exec grids 1..100) ----
+struct ExecItem {
+    int index = 0;   // 0-based cell, row-major
+    int flags = 0;   // item byte +1 (bit1: has a function)
+    int type = 0;    // item type (2 = cue stack, ...)
+    int target = 0;  // target id (0-based for cue stacks)
+    QString name;    // item name
+    QString text;    // text the Execute window shows
+    int state = 0;   // from MagicQ's cell info: 1 = active
+    int level = 0;   // cell info level
+    int infoFlags = 0;
+    int infoValue = 0;
+    QByteArray info; // raw cell info (for decoding)
+    QByteArray raw;  // raw item (for decoding)
+    QString label;   // type letters MagicQ shows: CS, C, P, B, G, Q, F, M, I, SP, ST, PB, ...
+    int height = 1;  // rows the item covers (faders can be taller)
+    bool flash = false, solo = false, bitmap = false;
+    bool active = false;
+    int baseColour = 0; // RGB of the item when active
+    int colour = 0;     // RGB as View Execute draws it now (51 % when inactive)
+};
+struct ExecGrid {
+    int grid = 0;
+    bool exists = false;
+    int cols = 0, rows = 0;
+    QString name;
+    QList<ExecItem> items; // only cells that hold an item
+};
+bool execGrid(int grid, ExecGrid *out); // GUI thread
+// Down / Up: a touch in the Execute window (toggles, solo; flash items act while held).
+// Activate / Release: MagicQ's exec_activate / exec_release (what exec-grid playback buttons use).
+// item is 0-based.
+enum class ExecAction { Down, Up, Activate, Release };
+PbResult execPress(int grid, int item, ExecAction action);
+
 // Cue store number of the cue with id cueId on playback pb, 0 if none.
 int cueQ(int playback, double cueId);
 // Removes the step with cue id cueId from playback pb (1..10); the cue stays in the cue store (*removedQ).

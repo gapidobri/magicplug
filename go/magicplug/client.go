@@ -211,8 +211,9 @@ func (c *Client) PlaybackLevel(pb int, percent float64) error {
 }
 
 // FaderMove moves on-screen fader 1..10 to percent (0..100), like a physical fader, e.g. from
-// a MIDI controller. MagicQ's pick-up applies: the playback only follows once the fader has
-// passed its current level. Returns the fader position afterwards (0..100).
+// a MIDI controller: the playback level follows straight away. MagicQ's own pick-up compares with
+// the on-screen fader, not your hardware, so a controller plugin needs its own pick-up (see
+// plugins/apcmini/pickup.go). Returns the fader position afterwards (0..100).
 func (c *Client) FaderMove(fader int, percent float64) (int, error) {
 	var r struct{ Position int }
 	err := c.Call("fader.move", map[string]any{"fader": fader, "level": percent}, &r)
@@ -227,6 +228,69 @@ func (c *Client) PlaybackJump(pb int, cue float64) error {
 // PlaybackJumpIndex goes to the cue at 0-based position index in playback pb's stack (1..10).
 func (c *Client) PlaybackJumpIndex(pb, index int) error {
 	return c.Call("playback.jump", map[string]any{"playback": pb, "index": index}, nil)
+}
+
+// ExecItem is one item of an exec grid (a page of MagicQ's Execute window).
+type ExecItem struct {
+	Item      int    `json:"item"`   // 1-based cell number, row by row
+	Row       int    `json:"row"`    // 1-based
+	Col       int    `json:"col"`    // 1-based
+	Height    int    `json:"height"` // rows it covers (tall faders)
+	Type      int    `json:"type"`
+	Label     string `json:"label"` // what MagicQ shows in the corner: CS, C, P, B, G, ...
+	Target    int    `json:"target"`
+	Name      string `json:"name"`
+	Text      string `json:"text"`
+	Active    bool   `json:"active"`
+	Flash     bool   `json:"flash"`
+	Solo      bool   `json:"solo"`
+	Color     string `json:"color"`     // "#RRGGBB" as View Execute draws it now (dimmed when inactive)
+	BaseColor string `json:"baseColor"` // "#RRGGBB" when active
+	Bitmap    bool   `json:"bitmap"`    // MagicQ shows a picture instead of the colour
+}
+
+// ExecGrid is an exec grid (Execute window page) and the cells that hold items.
+type ExecGrid struct {
+	Grid   int        `json:"grid"`
+	Exists bool       `json:"exists"`
+	Name   string     `json:"name"`
+	Cols   int        `json:"cols"`
+	Rows   int        `json:"rows"`
+	Items  []ExecItem `json:"items"`
+}
+
+// Exec returns exec grid (page) 1..100.
+func (c *Client) Exec(grid int) (ExecGrid, error) {
+	var g ExecGrid
+	err := c.Call("exec.get", map[string]any{"grid": grid}, &g)
+	return g, err
+}
+
+// ExecPress is a touch on an exec item: down=true then down=false, like a finger on View Execute.
+// Normal items toggle on down; flash items are on while held.
+func (c *Client) ExecPress(grid, item int, down bool) error {
+	return c.Call("exec.press", map[string]any{"grid": grid, "item": item, "down": down}, nil)
+}
+
+// ExecActivate activates an exec item (no toggle), as MagicQ's exec-grid playback buttons do.
+func (c *Client) ExecActivate(grid, item int) error {
+	return c.Call("exec.activate", map[string]any{"grid": grid, "item": item}, nil)
+}
+
+// ExecRelease releases an exec item.
+func (c *Client) ExecRelease(grid, item int) error {
+	return c.Call("exec.release", map[string]any{"grid": grid, "item": item}, nil)
+}
+
+// OnExecChanged calls fn with the grid number when anything shown in that exec grid changes
+// (item state, colour, text, layout). Checked every 50 ms.
+func (c *Client) OnExecChanged(fn func(grid int)) error {
+	return c.On("exec.changed", func(raw json.RawMessage) {
+		var e struct{ Grid int }
+		if json.Unmarshal(raw, &e) == nil {
+			fn(e.Grid)
+		}
+	})
 }
 
 // RecordMode says how RecordCue treats an existing cue.

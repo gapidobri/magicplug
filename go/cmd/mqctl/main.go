@@ -15,7 +15,7 @@
 //	mqctl go 1             Go on playback 1 (1..10)
 //	mqctl rel 1            release playback 1
 //	mqctl level 1 50       playback 1 level to 50% (fader stays)
-//	mqctl fader 1 50       move on-screen fader 1 to 50% (pick-up applies)
+//	mqctl fader 1 50       move on-screen fader 1 to 50% (the level follows)
 //	mqctl jump 1 3         playback 1 to cue 3
 //	mqctl rec 1 [cue] [mode]  record the programmer into playback 1 (mode new|replace|merge|remove)
 //	mqctl upd 1            merge the programmer into playback 1's current cue
