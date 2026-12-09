@@ -371,15 +371,16 @@ QList<HeadInfo> heads()
         if (!rd(t.map + uint64_t(k) * 4, &idx)) break;
         if (idx == 0 || idx > t.count) continue;
         const uint64_t rec = t.heads + idx * kRecSize;
+        // After loading another show the number map keeps stale entries; MagicQ treats a record
+        // without a type (personality) as "not patched" (select_head checks +0x18 too).
+        uint64_t type = 0;
+        if (!rd(rec + 0x18, &type) || !type) continue;
         HeadInfo h;
         h.number = int(k);
         h.name = cstr(rec + 0xd8, 32);
-        uint64_t type = 0;
         uint16_t ch = 0;
-        if (rd(rec + 0x18, &type) && type) {
-            h.personality = cstr(type + 0x3ea, 64);
-            if (rd(type + 0x10, &ch)) h.channels = ch;
-        }
+        h.personality = cstr(type + 0x3ea, 64);
+        if (rd(type + 0x10, &ch)) h.channels = ch;
         out << h;
     }
     return out;
