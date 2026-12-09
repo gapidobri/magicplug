@@ -1,0 +1,25 @@
+# Self-test
+
+`build/selftest` (built from `go/cmd/selftest`) runs every API feature against MagicQ and checks the results by
+reading state back. It needs a dedicated test show, never a real one, because it changes the selection, the
+programmer, playbacks 1–2 and fader 1. It restores them at the end.
+
+## Test show
+- Patch: heads 1–4 generic dimmers, heads 5–6 any moving head
+- Group 1 = heads 1–4
+- Playback 1: 3 cues, Cue text `one`, `two`, `three`
+- Playback 2: 1 cue, Cue text `@pulse 1 3`
+- Layout **Full** (on-screen faders visible); `pulse` plugin installed
+
+## Run
+```
+(cd go && go build -o ../build/selftest ./cmd/selftest)
+build/selftest            # all sections, prints only failures
+build/selftest -v         # also passes
+build/selftest -only fader
+```
+Exit code 0 = all passed. Screenshots taken during the run are in
+`~/Library/Application Support/magicplug/screenshots/`.
+
+After a core change: `tools/install.sh`, relaunch MagicQ via `~/Applications/MagicQ (magicplug).app`, then run it.
+After a plugin change: `tools/install-go-plugins.sh && build/mqctl reload`, then run it.

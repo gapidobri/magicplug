@@ -1,0 +1,378 @@
+// selftest: end-to-end check of the magicplug API against MagicQ, using the test show.
+//
+// Expected show (see docs/SELFTEST.md):
+//
+//	heads 1-4 dimmers, 5-6 moving heads; group 1 = heads 1-4
+//	PB1: 3 cues, Text "one" / "two" / "three"
+//	PB2: 1 cue,  Text "@pulse 1 3"
+//	layout "Full" (on-screen faders visible)
+//
+// It changes selection, programmer and playbacks 1-2 / fader 1, and restores them at the end.
+// Exit code 0 = all passed. Screenshots go to MagicQ's magicplug/screenshots folder.
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"reflect"
+	"strings"
+	"sync"
+	"time"
+
+	"magicplug/magicplug"
+)
+
+var (
+	c              *magicplug.Client
+	passed, failed int
+	only           = flag.String("only", "", "run only sections whose name contains this")
+	verbose        = flag.Bool("v", false, "print passing checks too")
+)
+
+func check(name string, ok bool, detail string, args ...any) {
+	if ok {
+		passed++
+		if *verbose {
+			fmt.Printf("  PASS %s\n", name)
+		}
+		return
+	}
+	failed++
+	fmt.Printf("  FAIL %s: %s\n", name, fmt.Sprintf(detail, args...))
+}
+
+func noErr(name string, err error) bool {
+	check(name, err == nil, "%v", err)
+	return err == nil
+}
+
+func errCode(err error) int {
+	var e *magicplug.Error
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	return 0
+}
+
+// pace keeps us under the 20 actions/s budget.
+func pace() { time.Sleep(70 * time.Millisecond) }
+
+// MagicQ processes some inputs on its next main-loop pass.
+func settle() { time.Sleep(250 * time.Millisecond) }
+
+func playback(n int) magicplug.Playback {
+	ps, err := c.Playbacks()
+	if err != nil {
+		return magicplug.Playback{Playback: n}
+	}
+	for _, p := range ps {
+		if p.Playback == n {
+			return p
+		}
+	}
+	return magicplug.Playback{Playback: n}
+}
+
+// events collects cue.go / playback.released / selection.changed.
+type events struct {
+	mu       sync.Mutex
+	cues     []magicplug.CueGo
+	released []int
+	sels     [][]int
+}
+
+func (e *events) reset() {
+	e.mu.Lock()
+	e.cues, e.released, e.sels = nil, nil, nil
+	e.mu.Unlock()
+}
+
+func (e *events) waitCue(timeout time.Duration, n int) []magicplug.CueGo {
+	deadline := time.Now().Add(timeout)
+	for {
+		e.mu.Lock()
+		got := append([]magicplug.CueGo(nil), e.cues...)
+		e.mu.Unlock()
+		if len(got) >= n || time.Now().After(deadline) {
+			return got
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func section(name string) bool {
+	if *only != "" && !strings.Contains(name, *only) {
+		return false
+	}
+	fmt.Println("==", name)
+	return true
+}
+
+func restore() {
+	_ = c.ClearSelection()
+	pace()
+	_ = c.ClearProgrammer()
+	pace()
+	for _, pb := range []int{1, 2} {
+		if playback(pb).Active {
+			_ = c.PlaybackRelease(pb)
+			pace()
+		}
+	}
+	_, _ = c.FaderMove(1, 0)
+	settle()
+	if playback(1).Active { // moving the fader to 0 may have re-activated nothing; make sure
+		_ = c.PlaybackRelease(1)
+	}
+}
+
+func main() {
+	flag.Parse()
+	var err error
+	if c, err = magicplug.Dial("selftest"); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	defer c.Close()
+
+	ev := &events{}
+	must := func(err error) {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "subscribe:", err)
+			os.Exit(2)
+		}
+	}
+	must(c.OnCueGo(func(e magicplug.CueGo) { ev.mu.Lock(); ev.cues = append(ev.cues, e); ev.mu.Unlock() }))
+	must(c.OnPlaybackReleased(func(pb int) { ev.mu.Lock(); ev.released = append(ev.released, pb); ev.mu.Unlock() }))
+	must(c.OnSelectionChanged(func(h []int) { ev.mu.Lock(); ev.sels = append(ev.sels, h); ev.mu.Unlock() }))
+
+	defer func() {
+		restore()
+		fmt.Printf("\n%d passed, %d failed\n", passed, failed)
+		if failed > 0 {
+			os.Exit(1)
+		}
+	}()
+	restore()
+	time.Sleep(400 * time.Millisecond) // let the selection poller take its baseline
+	ev.reset()
+
+	if section("show") {
+		hs, err := c.Heads()
+		if noErr("heads", err) {
+			nums := []int{}
+			for _, h := range hs {
+				nums = append(nums, h.Number)
+			}
+			check("heads 1-6 patched", reflect.DeepEqual(nums, []int{1, 2, 3, 4, 5, 6}), "got %v", nums)
+			for _, h := range hs {
+				check(fmt.Sprintf("head %d has a personality", h.Number), h.Personality != "" && h.Channels > 0, "%+v", h)
+			}
+		}
+		check("PB1 has 3 cues", playback(1).Cues == 3, "%+v", playback(1))
+		check("PB2 has 1 cue", playback(2).Cues == 1, "%+v", playback(2))
+		as, err := c.Attributes()
+		if noErr("attributes", err) {
+			check("50 documented attributes", len(as) == 50, "got %d", len(as))
+		}
+	}
+
+	if section("selection") {
+		n, err := c.SelectHeads(1, 4)
+		pace()
+		if noErr("select 1-4", err) {
+			check("select 1-4 matched 4", n == 4, "got %d", n)
+		}
+		sel, _ := c.Selection()
+		check("selection = 1-4", reflect.DeepEqual(sel, []int{1, 2, 3, 4}), "got %v", sel)
+		n, err = c.DeselectHeads(2, 2)
+		pace()
+		noErr("deselect 2", err)
+		check("deselect 2 matched 1", n == 1, "got %d", n)
+		sel, _ = c.Selection()
+		check("selection = 1,3,4", reflect.DeepEqual(sel, []int{1, 3, 4}), "got %v", sel)
+		n, _ = c.SelectHeads(100, 110)
+		pace()
+		check("unpatched heads match 0", n == 0, "got %d", n)
+		noErr("clear selection", c.ClearSelection())
+		pace()
+		sel, _ = c.Selection()
+		check("selection empty", len(sel) == 0, "got %v", sel)
+		noErr("select group 1", c.SelectGroup(1))
+		pace()
+		sel, _ = c.Selection()
+		check("group 1 = heads 1-4", reflect.DeepEqual(sel, []int{1, 2, 3, 4}), "got %v", sel)
+		time.Sleep(600 * time.Millisecond) // selection.changed is polled every 250 ms
+		ev.mu.Lock()
+		got := len(ev.sels)
+		last := []int{}
+		if got > 0 {
+			last = ev.sels[got-1]
+		}
+		ev.mu.Unlock()
+		check("selection.changed events", got >= 1, "got none")
+		check("last selection.changed = 1-4", reflect.DeepEqual(last, []int{1, 2, 3, 4}), "got %v", last)
+	}
+
+	if section("programmer") {
+		_, _ = c.SelectHeads(1, 2)
+		pace()
+		noErr("intensity 50", c.SetIntensity(50))
+		pace()
+		noErr("intensity 0 with fade", c.SetIntensityFade(0, 1))
+		pace()
+		noErr("clear selection", c.ClearSelection())
+		pace()
+		_, _ = c.SelectHeads(5, 6)
+		pace()
+		noErr("pan by name", c.SetAttribute("pan", 128))
+		pace()
+		noErr("tilt by number", c.SetAttribute(5, 100))
+		pace()
+		err := c.SetAttribute("nonsense", 1)
+		check("unknown attribute refused", errCode(err) == -32602, "got %v", err)
+		if p, err := c.Screenshot(); noErr("screenshot (programmer)", err) {
+			_, serr := os.Stat(p)
+			check("screenshot file exists", serr == nil, "%v", serr)
+		}
+		noErr("clear programmer", c.ClearProgrammer())
+		pace()
+		_ = c.ClearSelection()
+		pace()
+	}
+
+	if section("playback") {
+		ev.reset()
+		noErr("PB1 go (activate)", c.PlaybackGo(1))
+		pace()
+		cs := ev.waitCue(time.Second, 1)
+		p := playback(1)
+		check("PB1 active on cue 1", p.Active && p.Index == 0, "%+v", p)
+		check("cue 1 text = one", p.Text == "one", "got %q", p.Text)
+		check("cue.go for activation", len(cs) == 1 && cs[0].Playback == 1 && cs[0].Index == 0, "got %+v", cs)
+		noErr("PB1 go", c.PlaybackGo(1))
+		pace()
+		cs = ev.waitCue(time.Second, 2)
+		check("cue.go for go → two", len(cs) == 2 && cs[1].Text == "two", "got %+v", cs)
+		noErr("PB1 jump 3", c.PlaybackJump(1, 3))
+		pace()
+		cs = ev.waitCue(time.Second, 3)
+		check("cue.go for jump → three", len(cs) == 3 && cs[2].Text == "three" && cs[2].Index == 2, "got %+v", cs)
+		noErr("PB1 go (wraps)", c.PlaybackGo(1))
+		pace()
+		cs = ev.waitCue(time.Second, 4)
+		check("cue.go wraps to one", len(cs) == 4 && cs[3].Index == 0, "got %+v", cs)
+		noErr("PB1 level 40", c.PlaybackLevel(1, 40))
+		pace()
+		check("PB1 level 40", playback(1).Level == 40, "%+v", playback(1))
+		noErr("PB1 release", c.PlaybackRelease(1))
+		time.Sleep(300 * time.Millisecond)
+		check("PB1 off", !playback(1).Active, "%+v", playback(1))
+		ev.mu.Lock()
+		rel := append([]int(nil), ev.released...)
+		ev.mu.Unlock()
+		check("playback.released for PB1", len(rel) == 1 && rel[0] == 1, "got %v", rel)
+
+		err := c.PlaybackGo(11)
+		check("PB11 refused (not permitted)", errCode(err) == magicplug.ErrNotPermitted, "got %v", err)
+		err = c.PlaybackLevel(1, 150)
+		check("level 150 refused", errCode(err) == -32602, "got %v", err)
+		err = c.PlaybackJump(1, 9)
+		check("missing cue refused", errCode(err) == -32602, "got %v", err)
+		err = c.PlaybackGo(3)
+		check("PB3 without stack refused", errCode(err) == -32602, "got %v", err)
+		err = c.Command("90,1H")
+		check("restricted command refused", errCode(err) == magicplug.ErrNotPermitted, "got %v", err)
+	}
+
+	if section("fader") {
+		_ = c.PlaybackLevel(1, 0)
+		pace()
+		if playback(1).Active {
+			_ = c.PlaybackRelease(1)
+			pace()
+		}
+		_, err := c.FaderMove(1, 0)
+		settle()
+		noErr("fader 1 → 0", err)
+		var pos int
+		pos, err = c.FaderMove(1, 50)
+		settle()
+		if noErr("fader 1 → 50", err) {
+			check("fader position 50", pos == 50, "got %d", pos)
+		}
+		p := playback(1)
+		check("PB1 follows fader to 50", p.Active && p.Level == 50, "%+v", p)
+		_ = c.PlaybackLevel(1, 100)
+		pace()
+		pos, _ = c.FaderMove(1, 70)
+		settle()
+		check("fader at 70", pos == 70, "got %d", pos)
+		check("PB1 not picked up (stays 100)", playback(1).Level == 100, "%+v", playback(1))
+		_, _ = c.FaderMove(1, 100)
+		settle()
+		_, _ = c.FaderMove(1, 20)
+		settle()
+		check("PB1 picked up, follows to 20", playback(1).Level == 20, "%+v", playback(1))
+		_, err = c.Screenshot()
+		noErr("screenshot (fader at 20)", err)
+		_, err = c.FaderMove(11, 50)
+		check("fader 11 refused", errCode(err) == magicplug.ErrNotPermitted, "got %v", err)
+	}
+
+	if section("pulse") {
+		restore()
+		ev.reset()
+		plugs, _ := c.Plugins()
+		running := false
+		for _, p := range plugs {
+			if p.Name == "pulse" && p.Running {
+				running = true
+			}
+		}
+		check("pulse plugin running", running, "%+v", plugs)
+		noErr("PB1 activate", c.PlaybackGo(1))
+		pace()
+		_ = c.PlaybackLevel(1, 80)
+		pace()
+		base := playback(1).Level
+		noErr("PB2 go (@pulse 1 3)", c.PlaybackGo(2))
+		lo, hi := 101, -1
+		for i := 0; i < 20; i++ {
+			time.Sleep(60 * time.Millisecond)
+			l := playback(1).Level
+			lo, hi = min(lo, l), max(hi, l)
+		}
+		check("PB1 level pulses", hi-lo >= 30 && lo >= 15, "range %d..%d", lo, hi)
+		time.Sleep(2500 * time.Millisecond)
+		check("PB1 level restored after pulse", playback(1).Level == base, "want %d, %+v", base, playback(1))
+	}
+
+	if section("plugins") {
+		restore()
+		noErr("restart pulse", c.PluginControl("pulse", "restart"))
+		time.Sleep(800 * time.Millisecond)
+		ok := false
+		if ps, err := c.Plugins(); err == nil {
+			for _, p := range ps {
+				ok = ok || (p.Name == "pulse" && p.Running)
+			}
+		}
+		check("pulse running after restart", ok, "")
+		err := c.PluginControl("nope", "restart")
+		check("unknown plugin refused", err != nil, "no error")
+		noErr("reload plugins", c.ReloadPlugins())
+		time.Sleep(1500 * time.Millisecond)
+		n := 0
+		if ps, err := c.Plugins(); err == nil {
+			for _, p := range ps {
+				if p.Running {
+					n++
+				}
+			}
+			check("all plugins running after reload", n == len(ps) && n > 0, "%+v", ps)
+		}
+	}
+}
