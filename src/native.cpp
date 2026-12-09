@@ -333,7 +333,7 @@ bool setAttribute(int attr, int value, double fadeSec)
 //   type   +0x10 channel count (u16), +0x3ea personality name
 namespace {
 constexpr uint64_t kHeadsPtr = 0x101c30d48, kHeadCount = 0x1023cfcbc, kHeadMapPtr = 0x101d318f0,
-                   kSelFirst = 0x101c30d68;
+                   kSelFirst = 0x101c30d68, kProgFirst = 0x101c30d50, kProgCount = 0x101d31c8c;
 constexpr uint64_t kRecSize = 0xf8;
 
 // Reads that fail cleanly instead of crashing MagicQ if a pointer is stale.
@@ -561,6 +561,33 @@ int cueIndexById(int pb1, double id)
     return -1;
 }
 
+// Programmer contents: linked list of channel records (first 0x101c30d50, next at +0x08), the
+// list prog_remove_channel (FUN_100276294) unlinks from. Record +0x68 bit1 = in programmer,
+// +0x30 head number, +0x20 channel within head, +0x3c attribute, +0x72 value (0..255).
+QList<ProgValue> programmer(bool *ok)
+{
+    QList<ProgValue> out;
+    if (ok) *ok = false;
+    Tables t;
+    if (!tables(&t) || !onGuiThread("programmer")) return out;
+    const uint64_t lo = t.heads + kRecSize, hi = t.heads + (uint64_t(t.count) + 1) * kRecSize;
+    uint64_t node = 0;
+    if (!rd(kProgFirst + g_slide, &node)) return out;
+    for (uint32_t steps = 0; node; ++steps) {
+        if (node < lo || node >= hi || (node - t.heads) % kRecSize || steps > t.count) return {};
+        uint32_t head = 0, attr = 0, flags = 0;
+        uint16_t chan = 0;
+        uint8_t value = 0;
+        if (!rd(node + 0x30, &head) || !rd(node + 0x3c, &attr) || !rd(node + 0x68, &flags) || !rd(node + 0x20, &chan)
+            || !rd(node + 0x72, &value) || !rd(node + 0x08, &node))
+            return {};
+        if (!(flags & 0x2)) continue; // not (any longer) in the programmer
+        out << ProgValue{int(head), int(chan), int(attr), int(value)};
+    }
+    if (ok) *ok = true;
+    return out;
+}
+
 // DEBUG ONLY (MAGICPLUG_DEBUG=1): safe read of MagicQ memory for reverse engineering.
 // base = unslid static address; deref = read the pointer stored there first; then + offset.
 QByteArray debugRead(uint64_t base, bool deref, qint64 offset, int len, QString *err)
@@ -576,6 +603,7 @@ QByteArray debugRead(uint64_t base, bool deref, qint64 offset, int len, QString 
     return buf;
 }
 #else
+QList<ProgValue> programmer(bool *ok) { if (ok) *ok = false; return {}; }
 PbResult playbackGo(int) { return PbResult::Unavailable; }
 PbResult playbackRelease(int) { return PbResult::Unavailable; }
 PbResult playbackLevel(int, double) { return PbResult::Unavailable; }

@@ -107,6 +107,13 @@ const AttrName kAttributes[] = {
     {"Pos6", 51},
 };
 
+const char *attributeName(int num)
+{
+    for (const AttrName &a : kAttributes)
+        if (a.num == num) return a.name;
+    return nullptr;
+}
+
 // "pan", "Col mix", "colmix", "col_mix" and "19" all resolve; -1 if unknown.
 int attributeNumber(const QJsonValue &v)
 {
@@ -237,7 +244,7 @@ void handle(Client *c, const QByteArray &line)
                                                    QStringLiteral("programmer.intensity"), QStringLiteral("programmer.attribute"),
                                                    QStringLiteral("selection.add"), QStringLiteral("selection.remove"),
                                                    QStringLiteral("selection.clear"), QStringLiteral("selection.group"),
-                                                   QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"), QStringLiteral("playback.get"), QStringLiteral("playback.go"), QStringLiteral("playback.release"),
+                                                   QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"), QStringLiteral("programmer.get"), QStringLiteral("playback.get"), QStringLiteral("playback.go"), QStringLiteral("playback.release"),
                                                    QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("plugins.list"),
                                                    QStringLiteral("plugins.start"), QStringLiteral("plugins.stop"), QStringLiteral("plugins.restart"), QStringLiteral("plugins.reload"),
                                                    QStringLiteral("subscribe"), QStringLiteral("unsubscribe"),
@@ -389,6 +396,23 @@ void handle(Client *c, const QByteArray &line)
             list << o;
         }
         return reply(c, id, QJsonObject{{QStringLiteral("playbacks"), list}});
+    }
+    if (method == QLatin1String("programmer.get")) {
+        bool ok = false;
+        const QList<native::ProgValue> vals = native::programmer(&ok);
+        if (!ok) return fail(c, id, Unavailable, native::status());
+        // Group by head, keeping programmer order.
+        QList<int> order;
+        QHash<int, QJsonArray> byHead;
+        for (const native::ProgValue &v : vals) {
+            if (!byHead.contains(v.head)) order << v.head;
+            QJsonObject o{{QStringLiteral("attr"), v.attr}, {QStringLiteral("value"), v.value}};
+            if (const char *n = attributeName(v.attr)) o.insert(QStringLiteral("name"), QString::fromLatin1(n));
+            byHead[v.head] << o;
+        }
+        QJsonArray heads;
+        for (int h : order) heads << QJsonObject{{QStringLiteral("head"), h}, {QStringLiteral("values"), byHead.value(h)}};
+        return reply(c, id, QJsonObject{{QStringLiteral("heads"), heads}});
     }
     if (method == QLatin1String("selection.get")) {
         bool ok = false;

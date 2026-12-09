@@ -284,6 +284,26 @@ func (c *Client) OnPlaybackReleased(fn func(playback int)) error {
 	})
 }
 
+// ProgValue is one attribute value in the programmer.
+type ProgValue struct {
+	Attr  int    `json:"attr"`  // attribute number
+	Name  string `json:"name"`  // documented name ("Intensity", "Pan", …), empty if undocumented
+	Value int    `json:"value"` // 0..255
+}
+
+// ProgHead is a head with values in the programmer.
+type ProgHead struct {
+	Head   int         `json:"head"`
+	Values []ProgValue `json:"values"`
+}
+
+// Programmer returns the programmer contents, grouped by head, in programmer order.
+func (c *Client) Programmer() ([]ProgHead, error) {
+	var r struct{ Heads []ProgHead }
+	err := c.Call("programmer.get", nil, &r)
+	return r.Heads, err
+}
+
 // SelectHeads adds heads from..to (inclusive) to the selection. Returns how many exist.
 func (c *Client) SelectHeads(from, to int) (int, error) {
 	var r struct{ Matched int }

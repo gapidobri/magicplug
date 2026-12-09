@@ -48,6 +48,15 @@ QList<int> patchedHeads();      // just the numbers
 // Selected heads in selection order (each head once). *ok=false if unreadable.
 QList<int> selectedHeads(bool *ok = nullptr);
 
+// ---- programmer contents (read-only) ----
+struct ProgValue {
+    int head = 0;    // head number as in Patch
+    int channel = 0; // channel offset within the head
+    int attr = 0;    // attribute number (see attributes.list)
+    int value = 0;   // 0..255
+};
+QList<ProgValue> programmer(bool *ok = nullptr); // in programmer order
+
 // ---- playbacks (read-only) ----
 constexpr int kPlaybacks = 202; // playback index 0 = PB1
 struct PlaybackFrame {

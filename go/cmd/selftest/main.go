@@ -102,6 +102,30 @@ func (e *events) waitCue(timeout time.Duration, n int) []magicplug.CueGo {
 	}
 }
 
+// progHas reports whether head has attr in the programmer with value (-1 = any value).
+func progHas(head, attr, value int) bool {
+	ph, err := c.Programmer()
+	if err != nil {
+		return false
+	}
+	for _, h := range ph {
+		if h.Head != head {
+			continue
+		}
+		for _, v := range h.Values {
+			if v.Attr == attr && (value < 0 || v.Value == value) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func progDump() []magicplug.ProgHead {
+	ph, _ := c.Programmer()
+	return ph
+}
+
 func section(name string) bool {
 	if *only != "" && !strings.Contains(name, *only) {
 		return false
@@ -217,10 +241,15 @@ func main() {
 	}
 
 	if section("programmer") {
+		_ = c.ClearSelection()
+		pace()
 		_, _ = c.SelectHeads(1, 2)
 		pace()
+		ph, err := c.Programmer()
+		check("programmer empty at start", err == nil && len(ph) == 0, "%v %+v", err, ph)
 		noErr("intensity 50", c.SetIntensity(50))
 		pace()
+		check("programmer: heads 1,2 intensity 127", progHas(1, 0, 127) && progHas(2, 0, 127) && !progHas(3, 0, -1), "%+v", progDump())
 		noErr("intensity 0 with fade", c.SetIntensityFade(0, 1))
 		pace()
 		noErr("clear selection", c.ClearSelection())
@@ -231,7 +260,8 @@ func main() {
 		pace()
 		noErr("tilt by number", c.SetAttribute(5, 100))
 		pace()
-		err := c.SetAttribute("nonsense", 1)
+		check("programmer: heads 5,6 pan 128, tilt 100", progHas(5, 4, 128) && progHas(6, 4, 128) && progHas(5, 5, 100) && progHas(6, 5, 100), "%+v", progDump())
+		err = c.SetAttribute("nonsense", 1)
 		check("unknown attribute refused", errCode(err) == -32602, "got %v", err)
 		if p, err := c.Screenshot(); noErr("screenshot (programmer)", err) {
 			_, serr := os.Stat(p)
@@ -239,6 +269,8 @@ func main() {
 		}
 		noErr("clear programmer", c.ClearProgrammer())
 		pace()
+		ph, err = c.Programmer()
+		check("programmer empty after clear", err == nil && len(ph) == 0, "%v %+v", err, ph)
 		_ = c.ClearSelection()
 		pace()
 	}

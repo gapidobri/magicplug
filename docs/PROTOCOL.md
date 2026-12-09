@@ -27,6 +27,7 @@ event     {"event": "<name>", "data": {…}}
 | `playback.level` | `playback` (1..10), `level` (0..100 %) | sets the playback level directly; the on-screen fader does **not** move (for plugin-driven effects). Own rate limit: 100/s, burst 120 (shared with `fader.move`) |
 | `fader.move` | `fader` (1..10), `level` (0..100 %) | `{position}`: moves the on-screen fader exactly like a drag (or a MIDI controller): MagicQ's pick-up applies, so the playback only follows once the fader passes its current level. Error 13 if the console is locked |
 | `playback.jump` | `playback` (1..10), `cue` (id as shown) or `index` (0-based) | go to that cue |
+| `programmer.get` | none | `{heads: [{head, values: [{attr, name, value (0..255)}, …]}, …]}`: the programmer contents, grouped by head, in programmer order |
 | `selection.get` | none | `{heads: [101, 103, …]}`: selected head numbers in selection order |
 | `selection.add` / `selection.remove` | `from`, `to` (head numbers as in Patch, inclusive, ≤4096 per call) | `{matched}`: how many of those heads exist (same internals as `1H`/`2H`) |
 | `selection.clear` | none | deselect all (`3H`) |

@@ -2,6 +2,7 @@
 //
 //	mqctl heads            list heads (number, name, personality, channels)
 //	mqctl sel              print the current selection
+//	mqctl prog             print the programmer contents
 //	mqctl watch            print the selection whenever it changes
 //	mqctl pb               playback states
 //	mqctl cues             print every cue Go / release live
@@ -79,6 +80,24 @@ func main() {
 		if hs, err = c.Heads(); err == nil {
 			for _, h := range hs {
 				fmt.Printf("%5d  %-16s %-32s %3d ch\n", h.Number, h.Name, h.Personality, h.Channels)
+			}
+		}
+	case "prog":
+		var ph []magicplug.ProgHead
+		if ph, err = c.Programmer(); err == nil {
+			if len(ph) == 0 {
+				fmt.Println("programmer is empty")
+			}
+			for _, h := range ph {
+				fmt.Printf("head %d:", h.Head)
+				for _, v := range h.Values {
+					name := v.Name
+					if name == "" {
+						name = fmt.Sprintf("attr%d", v.Attr)
+					}
+					fmt.Printf("  %s=%d", name, v.Value)
+				}
+				fmt.Println()
 			}
 		}
 	case "sel":
