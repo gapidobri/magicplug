@@ -304,7 +304,9 @@ func main() {
 			check("fader position 50", pos == 50, "got %d", pos)
 		}
 		p := playback(1)
-		check("PB1 follows fader to 50", p.Active && p.Level == 50, "%+v", p)
+		// Whether raising a fader also activates the playback is a show/playback setting
+		// (it doesn't in the test show, for a real drag either), so only the level is checked.
+		check("PB1 level follows fader to 50", p.Level == 50, "%+v", p)
 		_ = c.PlaybackLevel(1, 100)
 		pace()
 		pos, _ = c.FaderMove(1, 70)
