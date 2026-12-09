@@ -5,6 +5,8 @@
 //	mqctl prog             print the programmer contents
 //	mqctl cue 3 50         print the values recorded in PB3 cue 50
 //	mqctl cueset 3 50 1 intensity 200 [fine]   set a value in a recorded cue (no programmer)
+//	mqctl newcue [name]    create an empty cue in the cue store (prints its Q)
+//	mqctl addcue 3 19 [cue]  put cue store cue Q19 on playback 3 (as cue id, or the next one)
 //	mqctl watch            print the selection whenever it changes
 //	mqctl pb               playback states
 //	mqctl cues             print every cue Go / release live
@@ -102,6 +104,20 @@ func main() {
 				fmt.Println("cue has no values")
 			}
 			printHeads(ph)
+		}
+	case "newcue":
+		var q int
+		name := ""
+		if len(a) > 1 {
+			name = a[1]
+		}
+		if q, err = c.CreateCue(name); err == nil {
+			fmt.Println("Q", q)
+		}
+	case "addcue":
+		var id float64
+		if id, err = c.AddToStack(int(num(a, 1, 0)), int(num(a, 2, 0)), num(a, 3, 0)); err == nil {
+			fmt.Println("added as cue", id)
 		}
 	case "cueset":
 		if len(a) < 6 {

@@ -146,11 +146,26 @@ Binding g_cueChanged{"cue_changed", 0x100241888, "800600b4f657bda9f44f01a9fd7b02
 // int user_may_edit(uint chanRec): per-user head permissions (tail-calls FUN_1002aba50 with the current user).
 Binding g_userMayEdit{"user_may_edit", 0x1002abc00, "88d400b008d12d910101407991ffff17f657bda9f44f01a9fd7b02a9fd830091"};
 
+// Creating a cue in the cue store and attaching it to a playback, as the timecode "create cues"
+// loop does (FUN_100532bdc): free_q -> cue_alloc(Q,0,0) -> default times -> +0x8c|=1 -> store slot
+// -> pb_add_cue(pageOf[pb], pb, Q, 0).
+// uint free_q(uint start): first free cue store number (also sets the "current Q" global 0x101d3c26e).
+Binding g_freeQ{"free_q", 0x1002871bc,
+    "ff8301d1f44f04a9fd7b05a9fd43019148cd00f0090558791f0400710a849f1aa8d500b00bdd44793f01007169018a1a"};
+// Cue *cue_alloc(u16 Q, uint entries, uint times): zeroed cue, header set, revision 1. Not registered.
+Binding g_cueAlloc{"cue_alloc", 0x10017e84c, "ff0302d1f85f04a9f65705a9f44f06a9fd7b07a9fdc30191f60302aaf50301aa"};
+// void cue_summary(Cue *): recompute max times / content flags.
+Binding g_cueSummary{"cue_summary", 0x10028ac38, "202200b4ffc301d1fc6f01a9fa6702a9f85f03a9f65704a9f44f05a9fd7b06a9"};
+// int pb_add_cue(uint page, uint pb0, uint Q, uint flag): add store cue Q as a step on the playback
+// (creates the stack if needed); cue id from the command line (empty = next), via FUN_1001a73f8.
+Binding g_pbAddCue{"pb_add_cue", 0x1001a7c8c, "3f240371a804005468d000f008210591085962f8280400b4fa67bba9f85f01a9"};
+
 Binding *const kBindings[] = {&g_remoteExecLocal, &g_clearProgrammer, &g_resetProgCache, &g_selectHead,
                               &g_deselectHead, &g_deselectAll, &g_selectGroup, &g_markWindowsDirty,
                               &g_timingInit, &g_setAttr, &g_pbActivate, &g_pbGo, &g_pbRelease,
                               &g_pbSetLevel, &g_pbFaderFeedback, &g_pbGoToCue, &g_panelSetFader, &g_panelFaderInput,
-                              &g_pbRecord, &g_cueSetChannel, &g_cuesRefresh, &g_cueChanged, &g_userMayEdit};
+                              &g_pbRecord, &g_cueSetChannel, &g_cuesRefresh, &g_cueChanged, &g_userMayEdit,
+                              &g_freeQ, &g_cueAlloc, &g_cueSummary, &g_pbAddCue};
 
 // percent (0..100) -> intensity value, MagicQ's own table (used by 5H)
 constexpr uint64_t kPercentTable = 0x101e28989;
@@ -582,6 +597,7 @@ int cueIndexById(int pb1, double id)
 }
 
 constexpr uint64_t kCueStore = 0x101bb6148; // Cue *[] indexed by Q
+constexpr int kMaxQ = 10000;
 
 // Fold each fine channel into its coarse partner (same head + attribute, the channel before it).
 QList<ProgValue> foldFine(const QList<ProgValue> &in)
@@ -680,18 +696,44 @@ uint64_t cueSlot(int pb1, double cueId, PbResult *why)
     return 0;
 }
 
+// Store slot of cue Q, 0 if Q is out of range or empty.
+uint64_t qSlot(int q)
+{
+    if (q < 1 || q > kMaxQ) return 0;
+    const uint64_t slot = kCueStore + uint64_t(g_slide) + uint64_t(q) * 8;
+    uint64_t cue = 0;
+    return (rd(slot, &cue) && cue) ? slot : 0;
+}
+
+QList<ProgValue> slotValues(uint64_t slot, PbResult *result);
+
 QList<ProgValue> cueValues(int pb1, double cueId, PbResult *result)
 {
-    QList<ProgValue> out;
     *result = PbResult::Unavailable;
-    if (pb1 < 1 || pb1 > kPlaybacks) { *result = PbResult::NotAllowed; return out; }
-    Tables t;
-    if (!tables(&t) || !onGuiThread("cueValues")) return out;
+    if (pb1 < 1 || pb1 > kPlaybacks) { *result = PbResult::NotAllowed; return {}; }
+    if (!init() || !onGuiThread("cueValues")) return {};
     PbResult why;
     const uint64_t slot = cueSlot(pb1, cueId, &why);
+    if (!slot) { *result = why; return {}; }
+    return slotValues(slot, result);
+}
+
+QList<ProgValue> cueValuesQ(int q, PbResult *result)
+{
+    *result = PbResult::Unavailable;
+    if (!init() || !onGuiThread("cueValues")) return {};
+    const uint64_t slot = qSlot(q);
+    if (!slot) { *result = PbResult::BadCue; return {}; }
+    return slotValues(slot, result);
+}
+
+QList<ProgValue> slotValues(uint64_t slot, PbResult *result)
+{
+    QList<ProgValue> out;
+    Tables t;
+    if (!tables(&t)) return out;
     uint64_t cue = 0, entries = 0;
     uint32_t n = 0;
-    if (!slot) { *result = why; return out; }
     if (!rd(slot, &cue) || !rd(cue + 0x08, &entries) || !rd(cue + 0x10, &n) || n > 0x100000) return out;
     for (uint32_t i = 0; i < n && entries; ++i) {
         uint32_t chan = 0;
@@ -711,21 +753,38 @@ QList<ProgValue> cueValues(int pb1, double cueId, PbResult *result)
     return foldFine(out);
 }
 
+CueEditResult setSlotValues(uint64_t slot, const QList<CueValue> &values);
+
 CueEditResult setCueValues(int pb1, double cueId, const QList<CueValue> &values)
 {
     CueEditResult out;
+    if (pb1 < 1 || pb1 > kControllablePlaybacks) { out.result = PbResult::NotAllowed; return out; }
+    if (!init() || !onGuiThread("setCueValues")) return out;
+    PbResult why;
+    const uint64_t slot = cueSlot(pb1, cueId, &why);
+    if (!slot) { out.result = why; return out; }
+    return setSlotValues(slot, values);
+}
+
+CueEditResult setCueValuesQ(int q, const QList<CueValue> &values)
+{
+    CueEditResult out;
+    if (!init() || !onGuiThread("setCueValues")) return out;
+    const uint64_t slot = qSlot(q);
+    if (!slot) { out.result = PbResult::BadCue; out.error = QStringLiteral("no cue Q%1 in the cue store").arg(q); return out; }
+    return setSlotValues(slot, values);
+}
+
+CueEditResult setSlotValues(uint64_t slot, const QList<CueValue> &values)
+{
+    CueEditResult out;
     auto failWith = [&](PbResult r, const QString &msg) { out.result = r; out.error = msg; return out; };
-    if (pb1 < 1 || pb1 > kControllablePlaybacks) return failWith(PbResult::NotAllowed, {});
-    if (!ready({&g_cueSetChannel, &g_cuesRefresh, &g_cueChanged, &g_userMayEdit}, "setCueValues") || !onGuiThread("setCueValues"))
+    if (!ready({&g_cueSetChannel, &g_cuesRefresh, &g_cueChanged, &g_userMayEdit}, "setCueValues"))
         return failWith(PbResult::Unavailable, {});
     uint8_t locked = 0;
     if (rd(kConsoleLocked + uint64_t(g_slide), &locked) && locked) return failWith(PbResult::Locked, {});
     Tables t;
     if (!tables(&t)) return failWith(PbResult::Unavailable, {});
-
-    PbResult why;
-    const uint64_t slot = cueSlot(pb1, cueId, &why);
-    if (!slot) return failWith(why, {});
     uint64_t cue = 0;
 
     // Resolve every value to channel records first, so nothing is written if any value is bad.
@@ -773,6 +832,60 @@ CueEditResult setCueValues(int pb1, double cueId, const QList<CueValue> &values)
     return out;
 }
 
+constexpr uint64_t kDefaultCueTimes = 0x101c33404; // 0x30 bytes -> cue+0x28 (setup default times)
+constexpr uint64_t kCmdLine = 0x101943958, kCmdLineSize = 0x3e9;       // saved/restored like pb_record does
+constexpr uint64_t kCmdTokens = 0x10194646c, kCmdTokensSize = 0xfa4;
+constexpr uint64_t kPbPage = 0x101a1979c;                               // u16[202]: page shown on each playback
+
+int createCue(const QString &name, PbResult *result)
+{
+    *result = PbResult::Unavailable;
+    if (!ready({&g_freeQ, &g_cueAlloc, &g_cueSummary, &g_cueChanged}, "createCue") || !onGuiThread("createCue")) return 0;
+    uint8_t locked = 0;
+    if (rd(kConsoleLocked + uint64_t(g_slide), &locked) && locked) { *result = PbResult::Locked; return 0; }
+    const uint32_t q = fn<uint32_t (*)(uint32_t)>(g_freeQ)(1);
+    if (q == 0 || q > uint32_t(kMaxQ)) { *result = PbResult::Refused; return 0; } // MagicQ: "No free Qs"
+    const uint64_t slot = kCueStore + uint64_t(g_slide) + uint64_t(q) * 8;
+    uint64_t existing = 0;
+    if (!rd(slot, &existing) || existing) { *result = PbResult::Refused; return 0; }
+    auto *cue = reinterpret_cast<uint8_t *>(fn<void *(*)(uint32_t, uint32_t, uint32_t)>(g_cueAlloc)(q, 0, 0));
+    if (!cue) { *result = PbResult::Refused; return 0; } // "Out of memory for scene data"
+    // As the timecode "create cues" loop: default times, name, modified flag, then into the store.
+    memcpy(cue + 0x28, reinterpret_cast<const void *>(kDefaultCueTimes + uint64_t(g_slide)), 0x30);
+    const QByteArray n = name.toLatin1().left(15);
+    memset(cue + 0x7c, 0, 16);
+    memcpy(cue + 0x7c, n.constData(), size_t(n.size()));
+    fn<void (*)(void *)>(g_cueSummary)(cue);
+    *reinterpret_cast<uint32_t *>(cue + 0x8c) |= 1;
+    *reinterpret_cast<uint64_t *>(slot) = reinterpret_cast<uint64_t>(cue);
+    fn<int (*)(void *)>(g_cueChanged)(cue);
+    *result = PbResult::Ok;
+    return int(q);
+}
+
+PbResult attachCue(int pb1, int q, double cueId)
+{
+    if (pb1 < 1 || pb1 > kControllablePlaybacks) return PbResult::NotAllowed;
+    if (!ready({&g_pbAddCue}, "attachCue") || !onGuiThread("attachCue")) return PbResult::Unavailable;
+    uint8_t locked = 0;
+    if (rd(kConsoleLocked + uint64_t(g_slide), &locked) && locked) return PbResult::Locked;
+    if (!qSlot(q)) return PbResult::BadCue;
+    uint16_t page = 0;
+    if (!rd(kPbPage + uint64_t(g_slide) + uint64_t(pb1 - 1) * 2, &page)) return PbResult::Unavailable;
+    // pb_add_cue reads the cue id from the command line: set it and restore the user's text after,
+    // exactly as MagicQ's own record wrapper (FUN_1006e69e0) does.
+    auto *cmd = reinterpret_cast<char *>(kCmdLine + uint64_t(g_slide));
+    auto *tokens = reinterpret_cast<uint8_t *>(kCmdTokens + uint64_t(g_slide));
+    QByteArray savedCmd(cmd, int(kCmdLineSize)), savedTokens(reinterpret_cast<const char *>(tokens), int(kCmdTokensSize));
+    memset(cmd, 0, kCmdLineSize);
+    if (cueId > 0) snprintf(cmd, kCmdLineSize, "%.3f", cueId);
+    memset(tokens, 0, kCmdTokensSize);
+    const int ok = fn<int (*)(uint32_t, uint32_t, uint32_t, uint32_t)>(g_pbAddCue)(page, uint32_t(pb1 - 1), uint32_t(q), 0);
+    memcpy(cmd, savedCmd.constData(), kCmdLineSize);
+    memcpy(tokens, savedTokens.constData(), kCmdTokensSize);
+    return ok ? PbResult::Ok : PbResult::Refused;
+}
+
 // ConfirmDialog (MagicQ's yes/no prompt): active flag 0x102452814, question text 0x10245274c (char[200]).
 // Its command handler takes 'Y'/'y'/'1' as Yes and 'N'/'n'/'0' as No (FUN_1006c522c).
 QString confirmDialogText()
@@ -799,6 +912,10 @@ QByteArray debugRead(uint64_t base, bool deref, qint64 offset, int len, QString 
 }
 #else
 QList<ProgValue> cueValues(int, double, PbResult *r) { *r = PbResult::Unavailable; return {}; }
+QList<ProgValue> cueValuesQ(int, PbResult *r) { *r = PbResult::Unavailable; return {}; }
+CueEditResult setCueValuesQ(int, const QList<CueValue> &) { return {}; }
+int createCue(const QString &, PbResult *r) { *r = PbResult::Unavailable; return 0; }
+PbResult attachCue(int, int, double) { return PbResult::Unavailable; }
 RecordResult recordCue(int, RecordMode, double) { return {}; }
 CueEditResult setCueValues(int, double, const QList<CueValue> &) { return {}; }
 QString confirmDialogText() { return {}; }

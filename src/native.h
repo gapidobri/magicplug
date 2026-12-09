@@ -119,8 +119,15 @@ struct CueEditResult {
 };
 // Values recorded in the cue with id cueId on playback pb (1..202, read-only), fine channels folded.
 QList<ProgValue> cueValues(int playback, double cueId, PbResult *result);
+QList<ProgValue> cueValuesQ(int q, PbResult *result); // same, by cue store number
 // Adds or changes values in the cue with id cueId on playback pb (1..10); all values are checked first.
 CueEditResult setCueValues(int playback, double cueId, const QList<CueValue> &values);
+CueEditResult setCueValuesQ(int q, const QList<CueValue> &values); // same, by cue store number
+
+// Creates an empty cue in the cue store (default times, optional name ≤15 chars); returns its Q, 0 on failure.
+int createCue(const QString &name, PbResult *result);
+// Adds store cue Q as a step on playback pb (1..10) with cue id cueId (0 = next); creates the stack if needed.
+PbResult attachCue(int playback, int q, double cueId);
 
 // Question shown by MagicQ's ConfirmDialog, empty if none is open.
 QString confirmDialogText();

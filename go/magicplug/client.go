@@ -288,6 +288,45 @@ func (c *Client) SetCueValues(pb int, cue float64, values []CueValue) (int, erro
 	return r.Written, err
 }
 
+// CreateCue creates an empty cue in MagicQ's cue store (default times, optional name of up to
+// 15 characters) and returns its cue store number Q. Fill it with SetCueValuesQ, then put it on
+// a playback with AddToStack. The programmer is not used.
+func (c *Client) CreateCue(name string) (int, error) {
+	var r struct{ Q int }
+	params := map[string]any{}
+	if name != "" {
+		params["name"] = name
+	}
+	err := c.Call("cue.create", params, &r)
+	return r.Q, err
+}
+
+// SetCueValuesQ is SetCueValues for a cue store cue (by Q), attached to a playback or not.
+func (c *Client) SetCueValuesQ(q int, values []CueValue) (int, error) {
+	var r struct{ Written int }
+	err := c.Call("cue.set", map[string]any{"q": q, "values": values}, &r)
+	return r.Written, err
+}
+
+// CueQ returns the values of cue store cue q.
+func (c *Client) CueQ(q int) ([]ProgHead, error) {
+	var r struct{ Heads []ProgHead }
+	err := c.Call("cue.get", map[string]any{"q": q}, &r)
+	return r.Heads, err
+}
+
+// AddToStack puts cue store cue q on playback pb (1..10) as cue id cue (0 = the next free id),
+// creating the playback's cue stack if it has none. Returns the cue id it got.
+func (c *Client) AddToStack(pb, q int, cue float64) (float64, error) {
+	params := map[string]any{"playback": pb, "q": q}
+	if cue > 0 {
+		params["cue"] = cue
+	}
+	var r struct{ Cue float64 }
+	err := c.Call("stack.add", params, &r)
+	return r.Cue, err
+}
+
 // Screenshot saves MagicQ's main window as a PNG and returns the file path.
 func (c *Client) Screenshot() (string, error) {
 	var r struct{ Path string }

@@ -17,6 +17,7 @@
 #include <QPointer>
 #include <QSet>
 #include <QTimer>
+#include <QRegularExpression>
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <unistd.h>
@@ -292,7 +293,7 @@ void handle(Client *c, const QByteArray &line)
                                                    QStringLiteral("selection.add"), QStringLiteral("selection.remove"),
                                                    QStringLiteral("selection.clear"), QStringLiteral("selection.group"),
                                                    QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"), QStringLiteral("programmer.get"), QStringLiteral("playback.get"), QStringLiteral("playback.go"), QStringLiteral("playback.release"),
-                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("cue.record"), QStringLiteral("cue.update"), QStringLiteral("cue.set"), QStringLiteral("cue.get"), QStringLiteral("plugins.list"),
+                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("cue.record"), QStringLiteral("cue.update"), QStringLiteral("cue.set"), QStringLiteral("cue.get"), QStringLiteral("cue.create"), QStringLiteral("stack.add"), QStringLiteral("plugins.list"),
                                                    QStringLiteral("plugins.start"), QStringLiteral("plugins.stop"), QStringLiteral("plugins.restart"), QStringLiteral("plugins.reload"),
                                                    QStringLiteral("subscribe"), QStringLiteral("unsubscribe"),
                                                    QStringLiteral("menu.add"), QStringLiteral("menu.remove"),
@@ -436,23 +437,69 @@ void handle(Client *c, const QByteArray &line)
         if (!r.message.isEmpty()) res.insert(QStringLiteral("message"), r.message);
         return reply(c, id, res);
     }
+    if (method == QLatin1String("cue.create")) {
+        const QString name = p.value(QStringLiteral("name")).toString();
+        if (name.size() > 15 || !QRegularExpression(QStringLiteral("^[\\x20-\\x7e]*$")).match(name).hasMatch())
+            return fail(c, id, InvalidParams, QStringLiteral("name: up to 15 plain ASCII characters"));
+        if (!takeToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many requests"));
+        native::PbResult r;
+        const int q = native::createCue(name, &r);
+        if (r == native::PbResult::Locked) return fail(c, id, NotPermitted, pbError(r));
+        if (r == native::PbResult::Refused) return fail(c, id, Unavailable, QStringLiteral("MagicQ could not create a cue (no free cue numbers or out of memory)"));
+        if (r != native::PbResult::Ok) return fail(c, id, Unavailable, native::status());
+        log(QStringLiteral("plugin %1: cue.create Q%2 \"%3\"").arg(who(c)).arg(q).arg(name));
+        return reply(c, id, QJsonObject{{QStringLiteral("q"), q}});
+    }
+    if (method == QLatin1String("stack.add")) {
+        const int pb = p.value(QStringLiteral("playback")).toInt(0);
+        const int q = p.value(QStringLiteral("q")).toInt(0);
+        if (pb < 1 || pb > native::kControllablePlaybacks)
+            return fail(c, id, NotPermitted, QStringLiteral("only playbacks 1..%1 can be changed").arg(native::kControllablePlaybacks));
+        if (q <= 0) return fail(c, id, InvalidParams, QStringLiteral("q: the cue store number (from cue.create)"));
+        double cue = 0;
+        if (p.contains(QStringLiteral("cue"))) {
+            const QJsonValue cv = p.value(QStringLiteral("cue"));
+            if (!cv.isDouble() || cv.toDouble() <= 0 || cv.toDouble() >= 10000)
+                return fail(c, id, InvalidParams, QStringLiteral("cue: a cue id such as 3 or 2.5 (omit for the next one)"));
+            cue = cv.toDouble();
+        }
+        if (!takeToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many requests"));
+        const QList<double> before = stackIds(pb);
+        if (cue > 0 && hasCue(before, cue))
+            return fail(c, id, InvalidParams, QStringLiteral("cue %1 already exists on playback %2").arg(cue).arg(pb));
+        const native::PbResult r = native::attachCue(pb, q, cue);
+        if (r == native::PbResult::BadCue) return fail(c, id, InvalidParams, QStringLiteral("no cue Q%1 in the cue store").arg(q));
+        if (r == native::PbResult::Locked) return fail(c, id, NotPermitted, pbError(r));
+        if (r == native::PbResult::Refused) return fail(c, id, InvalidParams, QStringLiteral("MagicQ did not add the cue"));
+        if (r != native::PbResult::Ok) return fail(c, id, Unavailable, native::status());
+        const QList<double> after = stackIds(pb);
+        QJsonValue added;
+        for (double d : after)
+            if (!hasCue(before, d)) added = d;
+        log(QStringLiteral("plugin %1: stack.add Q%2 to PB%3 as cue %4").arg(who(c)).arg(q).arg(pb).arg(added.toDouble()));
+        return reply(c, id, QJsonObject{{QStringLiteral("cue"), added}, {QStringLiteral("cues"), after.size()}});
+    }
     if (method == QLatin1String("cue.get")) {
         const int pb = p.value(QStringLiteral("playback")).toInt(0);
         const QJsonValue cv = p.value(QStringLiteral("cue"));
-        if (pb < 1 || pb > native::kPlaybacks || !cv.isDouble())
-            return fail(c, id, InvalidParams, QStringLiteral("playback (1..%1) and cue id required").arg(native::kPlaybacks));
+        const int q = p.value(QStringLiteral("q")).toInt(0);
+        if (q <= 0 && (pb < 1 || pb > native::kPlaybacks || !cv.isDouble()))
+            return fail(c, id, InvalidParams, QStringLiteral("give q, or playback (1..%1) and cue id").arg(native::kPlaybacks));
         native::PbResult r;
-        const QList<native::ProgValue> vals = native::cueValues(pb, cv.toDouble(), &r);
+        const QList<native::ProgValue> vals = q > 0 ? native::cueValuesQ(q, &r) : native::cueValues(pb, cv.toDouble(), &r);
         if (r == native::PbResult::Ok) return reply(c, id, QJsonObject{{QStringLiteral("heads"), headsJson(vals)}});
         if (r == native::PbResult::BadCue || r == native::PbResult::NoStack) return fail(c, id, InvalidParams, pbError(r));
         return fail(c, id, Unavailable, native::status());
     }
     if (method == QLatin1String("cue.set")) {
         const int pb = p.value(QStringLiteral("playback")).toInt(0);
-        if (pb < 1 || pb > native::kControllablePlaybacks)
-            return fail(c, id, NotPermitted, QStringLiteral("only cues on playbacks 1..%1 can be edited").arg(native::kControllablePlaybacks));
+        const int q = p.value(QStringLiteral("q")).toInt(0);
         const QJsonValue cv = p.value(QStringLiteral("cue"));
-        if (!cv.isDouble() || cv.toDouble() <= 0) return fail(c, id, InvalidParams, QStringLiteral("cue: the cue id, e.g. 1 or 2.5"));
+        if (q <= 0) {
+            if (pb < 1 || pb > native::kControllablePlaybacks)
+                return fail(c, id, NotPermitted, QStringLiteral("only cues on playbacks 1..%1 can be edited (or give q)").arg(native::kControllablePlaybacks));
+            if (!cv.isDouble() || cv.toDouble() <= 0) return fail(c, id, InvalidParams, QStringLiteral("cue: the cue id, e.g. 1 or 2.5"));
+        }
         const QJsonArray arr = p.value(QStringLiteral("values")).toArray();
         if (arr.isEmpty() || arr.size() > 4096) return fail(c, id, InvalidParams, QStringLiteral("values: 1..4096 of {head, attr, value, fine?}"));
         QList<native::CueValue> vals;
@@ -471,9 +518,10 @@ void handle(Client *c, const QByteArray &line)
             vals << v;
         }
         if (!takeToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many requests"));
-        const native::CueEditResult r = native::setCueValues(pb, cv.toDouble(), vals);
+        const native::CueEditResult r = q > 0 ? native::setCueValuesQ(q, vals) : native::setCueValues(pb, cv.toDouble(), vals);
         if (r.result == native::PbResult::Ok) {
-            log(QStringLiteral("plugin %1: cue.set PB%2 cue %3: %4 channel value(s)").arg(who(c)).arg(pb).arg(cv.toDouble()).arg(r.written));
+            log(QStringLiteral("plugin %1: cue.set %2: %3 channel value(s)").arg(who(c),
+                q > 0 ? QStringLiteral("Q%1").arg(q) : QStringLiteral("PB%1 cue %2").arg(pb).arg(cv.toDouble())).arg(r.written));
             return reply(c, id, QJsonObject{{QStringLiteral("written"), r.written}});
         }
         if (r.result == native::PbResult::Locked) return fail(c, id, NotPermitted, pbError(r.result));

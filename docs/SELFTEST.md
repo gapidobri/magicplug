@@ -28,3 +28,5 @@ After a plugin change: `tools/install-go-plugins.sh && build/mqctl reload`, then
 The `record` section writes to the test show: it records into **PB3 cue 100** (created on the first run;
 later runs check that creating it again is refused, then replace / update / merge / remove it). PB3's stack
 therefore grows by at most that one cue. **PB10 must stay empty** (used for the "no cue stack" check).
+The `cuecreate` section creates **PB3 cue 200** ("selftest 200") from the cue store on the first run only; later
+runs check it. The `cueedit` section edits PB3 cue 100.
