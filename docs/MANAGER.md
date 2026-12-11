@@ -98,14 +98,22 @@ crash.json               crash marker (which plugin was starting / last running)
 - `mqctl manifest check` validates a manifest.
 - Template repo: Go plugin skeleton + release workflow + settings example.
 
-## In-MagicQ menu (magicplug)
+## In-MagicQ menu (magicplug) (done)
 ```
-magicplug: 3 plugins running
-Plugins ▸  apcmini  ✓ running   ▸ Stop / Restart / Disable / Settings… / Open Log
+● 3 of 3 plugins running              status (⚠ … with problems / Safe start: plugins not started)
+───
+Clear Programmer (Go)                 items plugins add (menu.add)
+───
+Plugins ▸  APC mini mk2 — running ▸   Restart / Stop / Disable / Settings… / Open Log
+           ───  Reload Plugins / Open Plugins Folder
 Stop All Plugins
-Open MagicQ Plugin Manager…
+Open Plugin Manager…
+───
+Developer ▸                           MAGICPLUG_DEBUG=1 only: remote command, windows, screenshot, object dump, logs
+About magicplug
 ```
-"Settings…" opens the Manager at that plugin.
+"Settings…" and "Open Plugin Manager…" run `open -n -b dev.magicplug.manager [--args --settings <id>]`; a running
+Manager receives the arguments through Wails' single-instance lock and comes to the front.
 
 ## Manager ↔ core
 - Files (always): plugin folders, `state.json`, `settings/`, logs.
@@ -137,6 +145,6 @@ GitHub's rate limit.
 2. **Manager skeleton** (Wails, done except the Dock entry): setup wizard (install / repair / uninstall, launcher, Dock), plugin list with
    status, start/stop/enable, log viewer.
 3. **GitHub** (done; auto-update not yet): install from repo, checksum, updates (staged), rollback, remove.
-4. **Settings UI** from the manifest; apcmini switched to settings.
-5. **In-MagicQ menu** rework + "Open Manager".
+4. **Settings UI** (done) from the manifest; apcmini switched to settings.
+5. **In-MagicQ menu** (done) rework + "Open Manager".
 6. **Packaging**: universal build, signing/notarisation, DMG, Manager self-update, plugin template repo, dev mode.

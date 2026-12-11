@@ -12,6 +12,8 @@
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QMenu>
+#include <QUrl>
+#include <QDesktopServices>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPointer>
@@ -34,6 +36,8 @@ QPointer<QMenuBar> g_menuBar;
 QString g_front;                // class name of the front-most window
 QPointer<QMenu> g_pluginMenu;
 QPointer<QAction> g_pluginItemAnchor;   // plugin items go above this separator
+QPointer<QAction> g_managerAnchor;      // the plugin manager's entries go above this separator
+QPointer<QAction> g_statusItem;         // first line: "3 plugins running"
 
 QWidget *findTopLevel(const char *className)
 {
@@ -107,14 +111,6 @@ public:
 };
 
 // ---- 3. Drive MagicQ -------------------------------------------------------
-bool callMainWindowSlot(const char *slot)
-{
-    if (!g_mainWindow) return false;
-    const bool ok = QMetaObject::invokeMethod(g_mainWindow, slot, Qt::DirectConnection);
-    log(QStringLiteral("invoke MQMainWindow::%1 -> %2").arg(QLatin1String(slot), ok ? "ok" : "FAILED"));
-    return ok;
-}
-
 void saveScreenshot()
 {
     QString path;
@@ -150,33 +146,43 @@ void runRemote(const QByteArray &cmd)
 }
 
 // ---- 1. Add UI -------------------------------------------------------------
+// magicplug menu:
+//   status line (plugins.cpp keeps it current)
+//   ── items plugins add (menu.add) ──
+//   Plugins ▸ / Stop All Plugins / Open Plugin Manager… (plugins.cpp)
+//   ── Developer ▸ (MAGICPLUG_DEBUG=1 only) / About magicplug
 void buildMenu()
 {
     QMenu *m = g_menuBar->addMenu(QStringLiteral("magicplug"));
     g_pluginMenu = m;
+    g_statusItem = m->addAction(QStringLiteral("magicplug"));
+    g_statusItem->setEnabled(false);
+    m->addSeparator();
     g_pluginItemAnchor = m->addSeparator(); // plugin-added items are inserted above this
-    QObject::connect(m->addAction(QStringLiteral("Clear Programmer")), &QAction::triggered, [] {
-        if (!native::clearProgrammer())
-            QMessageBox::warning(g_mainWindow, QStringLiteral("magicplug"),
-                                 QStringLiteral("Clear unavailable: %1").arg(native::status()));
-    });
-    QObject::connect(m->addAction(QStringLiteral("Run Remote Command…")), &QAction::triggered, [] {
-        bool ok = false;
-        const QString cmd = QInputDialog::getText(g_mainWindow, QStringLiteral("magicplug"),
-            QStringLiteral("ChamSys Remote Protocol command (e.g. 9H, 1A, 4,50I):"), QLineEdit::Normal, QString(), &ok);
-        if (ok && !cmd.trimmed().isEmpty()) runRemote(cmd.trimmed().toLatin1());
-    });
-    m->addSeparator();
-    QObject::connect(m->addAction(QStringLiteral("Open Windows…")), &QAction::triggered, showWindowStack);
-    QObject::connect(m->addAction(QStringLiteral("Save MagicQ Screenshot")), &QAction::triggered, saveScreenshot);
-    QObject::connect(m->addAction(QStringLiteral("Undo (via MQMainWindow::edit_undo)")), &QAction::triggered,
-                     [] { callMainWindowSlot("edit_undo"); });
-    m->addSeparator();
-    QObject::connect(m->addAction(QStringLiteral("Dump Object Tree")), &QAction::triggered,
-                     [] { dumpNow(QStringLiteral("menu")); });
+    g_managerAnchor = m->addSeparator();    // Plugins ▸ etc. are inserted above this
+
+    if (qEnvironmentVariableIntValue("MAGICPLUG_DEBUG") == 1) {
+        QMenu *dev = m->addMenu(QStringLiteral("Developer"));
+        QObject::connect(dev->addAction(QStringLiteral("Run Remote Command…")), &QAction::triggered, [] {
+            bool ok = false;
+            const QString cmd = QInputDialog::getText(g_mainWindow, QStringLiteral("magicplug"),
+                QStringLiteral("ChamSys Remote Protocol command (e.g. 9H, 1A, 4,50I):"), QLineEdit::Normal, QString(), &ok);
+            if (ok && !cmd.trimmed().isEmpty()) runRemote(cmd.trimmed().toLatin1());
+        });
+        QObject::connect(dev->addAction(QStringLiteral("Open Windows…")), &QAction::triggered, showWindowStack);
+        QObject::connect(dev->addAction(QStringLiteral("Save MagicQ Screenshot")), &QAction::triggered, saveScreenshot);
+        QObject::connect(dev->addAction(QStringLiteral("Dump Object Tree")), &QAction::triggered,
+                         [] { dumpNow(QStringLiteral("menu")); });
+        QObject::connect(dev->addAction(QStringLiteral("Open Log Folder")), &QAction::triggered, [] {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(QDir::homePath() + QStringLiteral("/Library/Logs/magicplug")));
+        });
+    }
     QObject::connect(m->addAction(QStringLiteral("About magicplug")), &QAction::triggered, [] {
-        QMessageBox::about(g_mainWindow, QStringLiteral("magicplug"),
-                           QStringLiteral("magicplug %1\nQt-level plugin loader for MagicQ.").arg(QStringLiteral(MAGICPLUG_VERSION)));
+        QMessageBox::about(g_mainWindow, QStringLiteral("About magicplug"),
+                           QStringLiteral("<b>magicplug %1</b><br>Plugins for ChamSys MagicQ.<br><br>"
+                                          "Unofficial: not made by or affiliated with ChamSys. MagicQ is a trademark of ChamSys Ltd.<br><br>"
+                                          "Hold Shift while MagicQ opens to start without plugins.")
+                               .arg(QStringLiteral(MAGICPLUG_VERSION)));
     });
     log(QStringLiteral("added magicplug menu"));
 }
@@ -287,6 +293,8 @@ QString takeScreenshot(QString *err)
     return path;
 }
 QAction *pluginItemAnchor() { return g_pluginItemAnchor; }
+QAction *managerAnchor() { return g_managerAnchor; }
+QAction *menuStatusItem() { return g_statusItem; }
 
 void installPoc()
 {

@@ -23,6 +23,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPointer>
 #include <QProcess>
 #include <QRegularExpression>
@@ -93,7 +94,12 @@ void setDisabled(Plugin *m, const QString &reason)
     else log(QStringLiteral("plugins: cannot write %1").arg(f.fileName()));
 }
 
-void changed() { server::emitEvent(QStringLiteral("plugins.changed"), QJsonObject{}); }
+void updateStatusLine();
+void changed()
+{
+    server::emitEvent(QStringLiteral("plugins.changed"), QJsonObject{});
+    updateStatusLine();
+}
 
 void appendLog(const Plugin *m, const QString &line)
 {
@@ -341,15 +347,64 @@ void disable(Plugin *m)
     changed();
 }
 
+// Opens the MagicQ Plugin Manager (args: e.g. {"--settings", id}). A running Manager gets the args
+// through its single-instance lock and comes to the front.
+void openManager(const QStringList &args = {})
+{
+    QStringList openArgs{QStringLiteral("-n"), QStringLiteral("-b"), QStringLiteral("dev.magicplug.manager")};
+    if (!args.isEmpty()) openArgs << QStringLiteral("--args") << args;
+    auto p = new QProcess(QCoreApplication::instance());
+    QObject::connect(p, &QProcess::finished, p, [p](int code) {
+        if (code != 0)
+            QMessageBox::information(nullptr, QStringLiteral("magicplug"),
+                                     QStringLiteral("The MagicQ Plugin Manager is not installed. It installs, updates and configures plugins."));
+        p->deleteLater();
+    });
+    p->start(QStringLiteral("/usr/bin/open"), openArgs);
+}
+
+QString shortStatus(const Plugin *m)
+{
+    const QString s = state(m);
+    if (s == QLatin1String("disabled")) return QStringLiteral("disabled");
+    if (s == QLatin1String("crashing")) return QStringLiteral("restarting…");
+    if (s == QLatin1String("stopped") && g_safe && m->lastExit.contains(QLatin1String("safe"))) return QStringLiteral("not started");
+    return s;
+}
+
+void updateStatusLine()
+{
+    QAction *st = menuStatusItem();
+    if (!st) return;
+    int run = 0, bad = 0;
+    for (const Plugin *m : std::as_const(g_plugins)) {
+        if (running(m)) ++run;
+        const QString s = state(m);
+        if (s == QLatin1String("crashing") || s == QLatin1String("failed") || s == QLatin1String("incompatible")) ++bad;
+    }
+    QString text;
+    if (g_safe && run == 0) text = QStringLiteral("Safe start: plugins not started");
+    else if (g_plugins.isEmpty()) text = QStringLiteral("No plugins installed");
+    else text = QStringLiteral("%1 of %2 plugins running").arg(run).arg(g_plugins.size());
+    if (bad) text += QStringLiteral(" · %1 with problems").arg(bad);
+    st->setText((bad ? QStringLiteral("⚠ ") : run ? QStringLiteral("● ") : QStringLiteral("○ ")) + text);
+}
+
 void rebuildMenu()
 {
     if (!g_menu) return;
     g_menu->clear();
-    if (g_safe) g_menu->addAction(QStringLiteral("Safe start: plugins were not started"))->setEnabled(false);
     if (g_plugins.isEmpty()) g_menu->addAction(QStringLiteral("No plugins installed"))->setEnabled(false);
     for (Plugin *m : std::as_const(g_plugins)) {
-        QMenu *sub = g_menu->addMenu(QStringLiteral("%1 — %2").arg(m->name, statusText(m)));
-        if (!m->description.isEmpty()) sub->addAction(m->description)->setEnabled(false);
+        QMenu *sub = g_menu->addMenu(QStringLiteral("%1 — %2").arg(m->name, shortStatus(m)));
+        // Why it isn't running (e.g. the crash that disabled it), kept short: native menus grow to
+        // fit their widest line. The full text is in the Manager and the log.
+        QString detail = enabled(m) ? (running(m) ? QString() : statusText(m)) : disabledReason(m);
+        if (detail.size() > 48) detail = detail.left(47).trimmed() + QStringLiteral("…");
+        if (!detail.isEmpty() && detail != shortStatus(m)) {
+            sub->addAction(detail)->setEnabled(false);
+            sub->addSeparator();
+        }
         if (running(m)) {
             QObject::connect(sub->addAction(QStringLiteral("Restart")), &QAction::triggered, [m] { stop(m); m->failures = 0; launch(m); });
             QObject::connect(sub->addAction(QStringLiteral("Stop")), &QAction::triggered, [m] { stop(m); m->lastExit = QStringLiteral("stopped"); changed(); });
@@ -357,14 +412,17 @@ void rebuildMenu()
             QObject::connect(sub->addAction(QStringLiteral("Start")), &QAction::triggered, [m] { m->failures = 0; launch(m); });
         }
         if (enabled(m))
-            QObject::connect(sub->addAction(QStringLiteral("Disable (don't start with MagicQ)")), &QAction::triggered, [m] { disable(m); });
+            QObject::connect(sub->addAction(QStringLiteral("Disable")), &QAction::triggered, [m] { disable(m); });
         else if (m->manifestEnabled)
             QObject::connect(sub->addAction(QStringLiteral("Enable")), &QAction::triggered, [m] { enable(m); });
+        sub->addSeparator();
+        if (!m->settings.isEmpty())
+            QObject::connect(sub->addAction(QStringLiteral("Settings…")), &QAction::triggered,
+                             [id = m->id] { openManager({QStringLiteral("--settings"), id}); });
         QObject::connect(sub->addAction(QStringLiteral("Open Log")), &QAction::triggered,
                          [m] { QDesktopServices::openUrl(QUrl::fromLocalFile(logPath(m))); });
     }
     g_menu->addSeparator();
-    QObject::connect(g_menu->addAction(QStringLiteral("Stop All Plugins")), &QAction::triggered, [] { stopAll(); });
     QObject::connect(g_menu->addAction(QStringLiteral("Reload Plugins")), &QAction::triggered, [] {
         log(QStringLiteral("plugins: reloading"));
         g_safe = false;
@@ -477,9 +535,21 @@ void start()
 
     if (QMenu *pm = pluginMenu()) {
         g_menu = new QMenu(QStringLiteral("Plugins"), pm);
-        pm->insertMenu(pluginItemAnchor(), g_menu);
+        pm->insertMenu(managerAnchor(), g_menu);
+        auto stopAllAct = new QAction(QStringLiteral("Stop All Plugins"), pm);
+        QObject::connect(stopAllAct, &QAction::triggered, [] { stopAll(); });
+        pm->insertAction(managerAnchor(), stopAllAct);
+        auto managerAct = new QAction(QStringLiteral("Open Plugin Manager…"), pm);
+        QObject::connect(managerAct, &QAction::triggered, [] { openManager(); });
+        pm->insertAction(managerAnchor(), managerAct);
         // Rebuild on open so statuses are current.
         QObject::connect(g_menu, &QMenu::aboutToShow, g_menu, rebuildMenu);
+        QObject::connect(pm, &QMenu::aboutToShow, pm, [stopAllAct] {
+            updateStatusLine();
+            bool any = false;
+            for (const Plugin *m : std::as_const(g_plugins)) any = any || running(m);
+            stopAllAct->setEnabled(any);
+        });
         rebuildMenu(); // native macOS menus need initial content
     }
     QObject::connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, [] {

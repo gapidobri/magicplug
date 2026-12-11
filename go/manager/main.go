@@ -28,6 +28,12 @@ func main() {
 		OnStartup:        app.startup,
 		OnShutdown:       app.shutdown,
 		Bind:             []interface{}{app},
+		// MagicQ's menu runs `open -n -b dev.magicplug.manager --args --settings <id>`: the
+		// running Manager gets the args and comes to the front.
+		SingleInstanceLock: &options.SingleInstanceLock{
+			UniqueId:               "dev.magicplug.manager",
+			OnSecondInstanceLaunch: app.secondInstance,
+		},
 		Mac: &mac.Options{
 			TitleBar:   mac.TitleBarHiddenInset(),
 			Appearance: mac.NSAppearanceNameDarkAqua,

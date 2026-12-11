@@ -43,7 +43,9 @@ tools/build-manager.sh       # build/MagicQ Plugin Manager.app: setup, plugins, 
 Plugins are separate programs that talk to MagicQ through magicplug's socket API (`docs/PROTOCOL.md`).
 Manifest, settings, permissions and lifecycle: `docs/PLUGINS.md`. The planned Manager app: `docs/MANAGER.md`.
 - Location: `~/Library/Application Support/magicplug/plugins/<id>/manifest.json` + executable.
-- Menu: magicplug → Plugins (status, start/stop/restart, enable/disable, open log, Stop All, reload, open folder).
+- Menu: magicplug → status line, items plugins add, Plugins ▸ (per plugin: start/stop/restart, enable/disable,
+  Settings…, open log; reload, open folder), Stop All Plugins, Open Plugin Manager…, About. Developer tools
+  (remote command, screenshot, object dump, open windows) only with `MAGICPLUG_DEBUG=1`.
 - Hold Shift while MagicQ opens to start without plugins.
 - Go: client package `go/magicplug`, examples in `go/plugins/`. Build + install all: `tools/install-go-plugins.sh`.
 - `mqctl plugins`, `mqctl settings <id> [key=value]`, `mqctl plugin enable|disable|restart <id>`, `mqctl stopall`.

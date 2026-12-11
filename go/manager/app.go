@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"magicplug/magicplug"
@@ -31,7 +32,8 @@ type App struct {
 	cfg      managerConfig
 	status   string // last status fingerprint, to emit "status" only on change
 	stop     chan struct{}
-	headless bool // tests: no window, no Wails runtime
+	headless bool          // tests: no window, no Wails runtime
+	launch   LaunchRequest // from the command line, until the UI takes it
 }
 
 func (a *App) emit(name string, data ...any) {
@@ -44,7 +46,40 @@ type managerConfig struct {
 	MagicQApp string `json:"magicqApp"`
 }
 
-func NewApp() *App { return &App{p: appPaths(), stop: make(chan struct{})} }
+func NewApp() *App {
+	return &App{p: appPaths(), stop: make(chan struct{}), launch: parseLaunchArgs(os.Args[1:])}
+}
+
+// LaunchRequest is what MagicQ's magicplug menu asked the Manager to show.
+type LaunchRequest struct {
+	Settings string `json:"settings"` // plugin id: open its settings
+}
+
+func parseLaunchArgs(args []string) LaunchRequest {
+	var r LaunchRequest
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--settings" && validID.MatchString(args[i+1]) {
+			r.Settings = args[i+1]
+		}
+	}
+	return r
+}
+
+// TakeLaunchRequest returns (once) what the Manager was opened for.
+func (a *App) TakeLaunchRequest() LaunchRequest {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	r := a.launch
+	a.launch = LaunchRequest{}
+	return r
+}
+
+// secondInstance: the Manager was opened again (e.g. from MagicQ's menu) while running.
+func (a *App) secondInstance(d options.SecondInstanceData) {
+	runtime.WindowUnminimise(a.ctx)
+	runtime.WindowShow(a.ctx)
+	a.emit("open", parseLaunchArgs(d.Args))
+}
 
 func (a *App) configPath() string { return filepath.Join(a.p.support, "manager.json") }
 

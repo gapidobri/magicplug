@@ -47,6 +47,11 @@ Each entry: `key`, `type`, `label`, optional `help`, `default`, and per type:
 | `playback` | 1..10 | |
 | `exec-grid` | 1..100 | |
 
+The Manager draws a settings dialog from this list (Plugins → Settings…): pickers list the connected MIDI ports
+and audio inputs, playbacks 1-10 with their cue counts and the exec pages that exist (MagicQ running); "Other…"
+allows any value. With MagicQ running a save reaches the plugin at once (`settings.changed`); otherwise it is
+written to the file for the next start.
+
 Values live in `~/Library/Application Support/magicplug/settings/<id>.json`, so they survive updates. Read them with
 `settings.get` (Go: `c.Settings(&cfg)`), react to `settings.changed` (Go: `c.OnSettingsChanged`), so changes apply
 without a restart. Invalid or missing stored values fall back to the default.

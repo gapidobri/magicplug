@@ -112,6 +112,7 @@ function renderPlugins() {
     else if (live && p.enabled && p.state !== "incompatible") acts.push(btn("start", "Start"));
     acts.push(p.enabled ? btn("disable", "Disable") : btn("enable", "Enable", "primary"));
     if (p.update) acts.unshift(btn("update", "Update…", "primary"));
+    if (p.settings?.length) acts.unshift(btn("settings", "Settings…"));
     const link = (action, label, cls = "") => `<a data-id="${esc(p.id)}" data-action="${action}" class="${cls}">${label}</a>`;
     const links = `<div class="links">${link("log", "Log")}${link("reveal", "Show in Finder")}${p.repo ? link("repo", esc(p.repo)) : ""}${p.hasPrev ? link("rollback", "Roll back to " + esc(p.prevVersion || "previous")) : ""}${link("remove", "Remove…", "danger-link")}<span class="pid">${esc(p.id)}</span></div>`;
     const extra = (p.update ? `<span class="badge">${esc(p.update)} available</span>` : "") + (p.pending ? `<span class="badge">${esc(p.pending)} installs at next MagicQ start</span>` : "");
@@ -136,6 +137,7 @@ $("#plugin-list").onclick = async (e) => {
   const p = plugins.find((x) => x.id === id);
   if (action === "repo") return run(() => api().OpenURL("https://github.com/" + p.repo));
   if (action === "update") return openInstall(p.repo);
+  if (action === "settings") return openSettings(id);
   if (action === "rollback") {
     if (await confirmDialog(`Roll back ${p.name}?`, `Goes back to version ${p.prevVersion || "(previous)"}. ${p.state === "running" ? "The plugin restarts; other plugins keep running. " : ""}You can switch back the same way.`, "Roll back"))
       await run(() => api().RollbackPlugin(id), `${p.name} rolled back`);
@@ -160,6 +162,112 @@ $("#btn-updates").onclick = async () => {
   b.disabled = false;
   refreshPlugins();
 };
+
+// ---- settings ----
+// Values travel as JSON in data attributes so numbers stay numbers.
+const enc = (v) => esc(JSON.stringify(v ?? null));
+let settingsView = null;
+
+async function openSettings(id) {
+  try { settingsView = await api().PluginSettings(id); } catch (e) { return toast(String(e), true); }
+  const v = settingsView;
+  const fields = v.schema.map((s) => field(s, v.values[s.key])).join("");
+  $("#settings-form").innerHTML = `
+    <h2>${esc(v.name)} settings</h2>
+    <p class="note" style="margin:4px 0 6px">${v.live ? "Changes reach the running plugin as soon as you save." : "MagicQ is closed: the plugin gets these when it starts."}</p>
+    <div id="settings-fields">${fields}</div>
+    <menu style="display:flex;justify-content:space-between;padding:0;margin:16px 0 0">
+      <button type="button" id="set-defaults">Reset to defaults</button>
+      <span style="display:flex;gap:8px"><button type="button" id="set-cancel">Cancel</button><button type="button" class="primary" id="set-save">Save</button></span>
+    </menu>`;
+  $("#set-cancel").onclick = () => $("#settings").close();
+  $("#set-save").onclick = () => saveSettings(false);
+  $("#set-defaults").onclick = () => saveSettings(true);
+  $("#settings-fields").oninput = $("#settings-fields").onchange = (e) => {
+    const row = e.target.closest(".setting");
+    if (!row) return;
+    if (e.target.classList.contains("pick") && e.target.value === "__other") {
+      row.querySelector(".other").style.display = "";
+      row.querySelector(".other").focus();
+    }
+    row.classList.toggle("changed", JSON.stringify(readField(row)) !== JSON.stringify(v.values[row.dataset.key]));
+  };
+  $("#settings-fields").onclick = async (e) => {
+    const b = e.target.closest(".choose-file");
+    if (!b) return;
+    const path = await api().ChooseFile("Choose a file");
+    if (path) { const inp = b.parentElement.querySelector("input"); inp.value = path; inp.dispatchEvent(new Event("input", { bubbles: true })); }
+  };
+  $("#settings").showModal();
+  // Fill device / MagicQ pickers (may take a moment).
+  for (const row of document.querySelectorAll(".setting[data-list]")) fillChoices(row);
+}
+
+function field(s, value) {
+  const head = `<div class="label">${esc(s.label || s.key)}</div>${s.help ? `<div class="help">${esc(s.help)}</div>` : ""}`;
+  const attrs = `class="setting" data-key="${esc(s.key)}" data-type="${esc(s.type)}"`;
+  switch (s.type) {
+    case "toggle":
+      return `<div ${attrs}>${head}<div class="control"><label class="switch"><input type="checkbox" ${value ? "checked" : ""}><span></span></label></div></div>`;
+    case "number":
+      return `<div ${attrs}>${head}<div class="control"><input type="number" value="${esc(value)}" ${s.min != null ? `min="${s.min}"` : ""} ${s.max != null ? `max="${s.max}"` : ""} step="${s.step ?? "any"}"></div></div>`;
+    case "choice":
+      return `<div ${attrs}>${head}<div class="control"><select>${(s.options || []).map((o) => {
+        const val = typeof o === "object" ? o.value : o, label = typeof o === "object" ? o.label ?? o.value : o;
+        return `<option data-v="${enc(val)}" ${JSON.stringify(val) === JSON.stringify(value) ? "selected" : ""}>${esc(label)}</option>`;
+      }).join("")}</select></div></div>`;
+    case "file":
+      return `<div ${attrs}>${head}<div class="control"><div class="row-file"><input type="text" value="${esc(value)}"><button type="button" class="choose-file">Choose…</button></div></div></div>`;
+    case "midi-input": case "midi-output": case "audio-input": case "playback": case "exec-grid":
+      return `<div ${attrs} data-list="${esc(s.type)}">${head}<div class="control"><select class="pick"><option data-v="${enc(value)}" selected>${esc(value)} (loading…)</option></select>
+        <input type="${s.type === "playback" || s.type === "exec-grid" ? "number" : "text"}" class="other" style="display:none" value="${esc(value)}" ${s.type === "exec-grid" ? 'min="1" max="100"' : s.type === "playback" ? 'min="1" max="10"' : ""}></div></div>`;
+    default:
+      return `<div ${attrs}>${head}<div class="control"><input type="text" value="${esc(value)}"></div></div>`;
+  }
+}
+
+async function fillChoices(row) {
+  const key = row.dataset.key, type = row.dataset.list, cur = settingsView.values[key];
+  const sel = row.querySelector("select");
+  let list = [];
+  try { list = await api().SettingChoices(type); } catch (e) { /* offline or unavailable: keep current + other */ }
+  const has = list.some((c) => JSON.stringify(c.value) === JSON.stringify(cur));
+  const notHere = type.startsWith("midi") || type === "audio-input" ? "not connected"
+    : !status?.connected && (type === "exec-grid" || type === "playback") ? "MagicQ closed" : type === "exec-grid" ? "empty" : "";
+  sel.innerHTML = list.map((c) => `<option data-v="${enc(c.value)}" ${JSON.stringify(c.value) === JSON.stringify(cur) ? "selected" : ""}>${esc(c.label)}</option>`).join("")
+    + (has ? "" : `<option data-v="${enc(cur)}" selected>${esc(type === "exec-grid" ? "Exec page " + cur : type === "playback" ? "Playback " + cur : cur)}${notHere ? ` (${notHere})` : ""}</option>`)
+    + `<option value="__other">${type === "exec-grid" || type === "playback" ? "Other number…" : "Other name…"}</option>`;
+}
+
+function readField(row) {
+  const type = row.dataset.type;
+  if (type === "toggle") return row.querySelector("input").checked;
+  if (type === "number") return row.querySelector("input").value === "" ? null : Number(row.querySelector("input").value);
+  const sel = row.querySelector("select");
+  if (sel) {
+    if (sel.value === "__other") {
+      const o = row.querySelector(".other").value;
+      return type === "exec-grid" || type === "playback" ? Number(o) : o;
+    }
+    return JSON.parse(sel.selectedOptions[0].dataset.v);
+  }
+  return row.querySelector("input").value;
+}
+
+async function saveSettings(defaults) {
+  const values = {};
+  for (const row of document.querySelectorAll("#settings-fields .setting")) {
+    const key = row.dataset.key, val = readField(row);
+    if (defaults) values[key] = null;
+    else if (JSON.stringify(val) !== JSON.stringify(settingsView.values[key])) values[key] = val;
+  }
+  if (!Object.keys(values).length) return $("#settings").close();
+  try {
+    settingsView = await api().SetPluginSettings(settingsView.id, values);
+  } catch (e) { return toast(String(e), true); }
+  $("#settings").close();
+  toast(defaults ? "Settings reset to defaults" : settingsView.live ? "Saved: the plugin has the new settings" : "Saved");
+}
 
 // ---- install from GitHub ----
 let pending = null; // preview token waiting for OK
@@ -335,6 +443,16 @@ async function init() {
   if (!status.installed) show("setup");
   window.runtime.EventsOn("status", (s) => { status = s; renderStatus(); renderPlugins(); });
   window.runtime.EventsOn("plugins", () => refreshPlugins());
+  window.runtime.EventsOn("open", handleOpen);
+  handleOpen(await api().TakeLaunchRequest());
+}
+
+// MagicQ's magicplug menu: "Settings…" of a plugin, or just "Open Plugin Manager…".
+function handleOpen(req) {
+  if (!req?.settings) return;
+  show("plugins");
+  if ($("#settings").open) $("#settings").close();
+  openSettings(req.settings);
 }
 window.addEventListener("load", () => {
   const wait = () => (window.go?.main?.App && window.runtime ? init() : setTimeout(wait, 20));

@@ -260,3 +260,37 @@ func TestPrepareRejects(t *testing.T) {
 		t.Fatalf("staging left behind: %v", ds)
 	}
 }
+
+func TestSettingsOffline(t *testing.T) {
+	a := testApp(t)
+	dir := filepath.Join(a.p.plugins, "hello")
+	_ = os.MkdirAll(dir, 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "hello"), []byte("#!/bin/sh\n"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"id":"hello","exec":"hello","settings":[
+		{"key":"grid","type":"exec-grid","default":1},
+		{"key":"dim","type":"choice","options":[{"value":10,"label":"10 %"},{"value":50,"label":"50 %"}],"default":10},
+		{"key":"on","type":"toggle","default":true},
+		{"key":"name","type":"text","default":"x"}]}`), 0o644)
+	v, err := a.PluginSettings("hello")
+	if err != nil || v.Live || v.Values["grid"] != 1.0 || v.Values["dim"] != 10.0 || v.Values["on"] != true {
+		t.Fatalf("defaults %+v %v", v, err)
+	}
+	for _, bad := range []map[string]any{{"grid": 101.0}, {"grid": 1.5}, {"dim": 25.0}, {"on": "yes"}, {"name": 3.0}, {"nope": 1.0}} {
+		if _, err := a.SetPluginSettings("hello", bad); err == nil {
+			t.Errorf("accepted %v", bad)
+		}
+	}
+	v, err = a.SetPluginSettings("hello", map[string]any{"grid": 2.0, "dim": 50.0, "on": false})
+	if err != nil || v.Values["grid"] != 2.0 || v.Values["dim"] != 50.0 || v.Values["on"] != false || v.Values["name"] != "x" {
+		t.Fatalf("set %+v %v", v, err)
+	}
+	v, _ = a.SetPluginSettings("hello", map[string]any{"grid": nil})
+	if v.Values["grid"] != 1.0 {
+		t.Fatalf("reset %+v", v.Values)
+	}
+	// A stored value the schema no longer allows falls back to the default.
+	_ = os.WriteFile(a.settingsFile("hello"), []byte(`{"dim": 99}`), 0o644)
+	if v, _ := a.PluginSettings("hello"); v.Values["dim"] != 10.0 {
+		t.Fatalf("invalid stored value used: %v", v.Values)
+	}
+}
