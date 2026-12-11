@@ -19,6 +19,7 @@
 //	mqctl tcgen off|on|pb 1|00:01:00   timecode generation (W0, W1, W2 from playback 1, Q<time>)
 //	mqctl steps 1              playback 1's steps (halt, timecode)
 //	mqctl steptc 1 0=0:05 2=0:12.5 3=none   set steps (0-based) to Tc at those times (none: off Tc), in one edit
+//	mqctl steptimes 1 0 delay=0.5 fade=2   set step 0's cue delay/fade (seconds)
 //	mqctl stacktc 1 [offset=1:00] [loop=on|off] [in=10] [out=20]   playback 1's stack timecode options
 //	mqctl tcwatch [pb...]  print every timecode change live (only those playbacks if given)
 //	mqctl cues             print every cue Go / release live
@@ -238,11 +239,19 @@ func main() {
 		if err = c.Call(method, p, &st); err == nil {
 			fmt.Printf("PB%d external=%v offset=%s loop=%v in=%s out=%s\n", st.Playback, st.External, st.Offset.Text, st.Loop, st.LoopIn.Text, st.LoopOut.Text)
 		}
-	case "steps", "steptc":
+	case "steps", "steptc", "steptimes":
 		pb := int(num(a, 1, 0))
 		var r struct{ Steps []magicplug.Step }
 		if a[0] == "steps" {
 			err = c.Call("stack.steps", map[string]any{"playback": pb}, &r)
+		} else if a[0] == "steptimes" {
+			st := map[string]any{"index": int(num(a, 2, 0))}
+			for _, kv := range a[min(3, len(a)):] {
+				k, v, _ := strings.Cut(kv, "=")
+				f, _ := strconv.ParseFloat(v, 64)
+				st[k] = f
+			}
+			err = c.Call("stack.steps.times", map[string]any{"playback": pb, "steps": []any{st}}, &r)
 		} else {
 			var steps []map[string]any
 			for _, kv := range a[min(2, len(a)):] {
@@ -264,7 +273,7 @@ func main() {
 			if st.Follow {
 				tc += " (follow)"
 			}
-			fmt.Printf("%2d  cue %-5g %-16q Q%-4d halt=%-8s %s\n", st.Index, st.Cue, st.Text, st.Q, st.Halt, tc)
+			fmt.Printf("%2d  cue %-5g %-16q Q%-4d delay=%-5g fade=%-5g halt=%-8s %s\n", st.Index, st.Cue, st.Text, st.Q, st.Delay, st.Fade, st.Halt, tc)
 		}
 	case "tcwatch":
 		var pbs []int

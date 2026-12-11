@@ -742,6 +742,8 @@ type Step struct {
 	Follow         bool      `json:"follow"`         // Wait column "Foll" (shown when not on Tc)
 	IgnoreTimecode bool      `json:"ignoreTimecode"` // "Yes/No (Ignore TC)"
 	Timecode       *Timecode `json:"timecode"`       // set when Halt is "timecode"
+	Delay          float64   `json:"delay"`          // seconds, as the Delay column (0 for a step without a cue)
+	Fade           float64   `json:"fade"`           // seconds, as the Fade column
 }
 
 // Steps returns the steps of playback pb's cue stack (1..202).
@@ -763,6 +765,22 @@ type StepTimecode struct {
 func (c *Client) SetStepTimecodes(pb int, steps []StepTimecode) ([]Step, error) {
 	var r struct{ Steps []Step }
 	err := c.Call("stack.steps.timecode", map[string]any{"playback": pb, "steps": steps}, &r)
+	return r.Steps, err
+}
+
+// StepTimes sets the delay and/or fade (seconds) of one step's cue; nil leaves it as it is.
+type StepTimes struct {
+	Index int      `json:"index"`
+	Delay *float64 `json:"delay,omitempty"`
+	Fade  *float64 `json:"fade,omitempty"`
+}
+
+// SetStepTimes sets the delay/fade of several steps of playback pb (1..10) in one call, one value for every
+// attribute group (like the Timeline window's encoders), and returns the steps. The cue is shared by every
+// stack using its Q. Needs "cue.edit".
+func (c *Client) SetStepTimes(pb int, steps []StepTimes) ([]Step, error) {
+	var r struct{ Steps []Step }
+	err := c.Call("stack.steps.times", map[string]any{"playback": pb, "steps": steps}, &r)
 	return r.Steps, err
 }
 

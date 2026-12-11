@@ -165,6 +165,7 @@ struct StepInfo {
     bool ignoreTimecode = false; // "Yes/No (Ignore TC)"
     bool follow = false;         // Wait column "Foll" (shown only when not on Tc)
     int timecode = 0;       // hundredths, meaningful when halt == Timecode
+    double delay = -1, fade = -1; // seconds, as the Cue Stack window's Delay / Fade columns (-1: no cue)
 };
 PbResult stackSteps(int playback, QList<StepInfo> *out); // playbacks 1..202
 constexpr int kNoTimecode = -1;
@@ -173,6 +174,10 @@ struct StepTimecode { int index; int timecode; }; // timecode kNoTimecode: take 
 // window's "add cue at time" commits. Refused (BadCue) for a bad index, and (OutOfOrder) when the stack's Tc
 // steps would no longer be in increasing time order.
 PbResult setStepTimecodes(int playback, const QList<StepTimecode> &steps);
+// Delay and/or fade of the steps' cues (seconds, 0..1900; < 0 = leave), every attribute group alike, the way the
+// Timeline window's encoders C / D set them (playbacks 1..10). The cue is shared by every stack that uses its Q.
+struct StepTimes { int index; double delay = -1, fade = -1; };
+PbResult setStepTimes(int playback, const QList<StepTimes> &steps);
 
 // Move on-screen fader 1..10 like a physical (non-motorised) fader, e.g. from a MIDI controller.
 // The level follows straight away: MagicQ's pick-up compares with the on-screen fader's position,

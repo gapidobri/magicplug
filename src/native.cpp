@@ -240,7 +240,14 @@ Binding g_stackRecalcTimes{"stack_recalc_times", 0x1001a926c,
 Binding g_stackRecalcFlags{"stack_recalc_flags", 0x1001a9bdc,
     "800300b4082842b90b7118120b2802b90a304079ea020034090440f9480900125f2100718202005448020034297100910300001408050071c00100542a0547b8"};
 
-Binding *const kBindings[] = {&g_stackRecalcTimes, &g_stackRecalcFlags, &g_pbTimecode, &g_pbTimecodeSet, &g_pbTimecodePlay, &g_pbTimecodePause, &g_tcSetCurrent,
+// void cue_recalc_times(cue *)   (summary +0x44 delay, +0x46 fade, … from the per-group times)
+Binding g_cueRecalcTimes{"cue_recalc_times", 0x10028ac38,
+    "202200b4ffc301d1fc6f01a9fa6702a9f85f03a9f65704a9f44f05a9fd7b06a9"
+    "fd830191e70300aa1f5000b908584079001440fd095c40790a5440790b504079"};
+// void refresh_soon(void)   (schedules a refresh ~33 ms later; the Timeline calls it after a time edit)
+Binding g_refreshSoon{"refresh_soon", 0x1002aaa0c, "2809019008e13691000140fd00d8617ee81b9cd26861b2f22855d5f20808e8f20101679e0028611e00b8e17ee8"};
+
+Binding *const kBindings[] = {&g_cueRecalcTimes, &g_refreshSoon, &g_stackRecalcTimes, &g_stackRecalcFlags, &g_pbTimecode, &g_pbTimecodeSet, &g_pbTimecodePlay, &g_pbTimecodePause, &g_tcSetCurrent,
                               &g_tcGenerate, &g_windowDirty, &g_stackSetTcOffset, &g_stacksApply, &g_stackWindowsDirty, &g_remoteExecLocal, &g_clearProgrammer, &g_resetProgCache, &g_selectHead,
                               &g_deselectHead, &g_deselectAll, &g_selectGroup, &g_markWindowsDirty,
                               &g_timingInit, &g_setAttr, &g_pbActivate, &g_pbGo, &g_pbRelease,
@@ -1176,6 +1183,24 @@ namespace {
 constexpr uint32_t kStepTc = 0x10000, kStepRem = 0x20000, kStepSch = 0x40000, kStepIgnoreTc = 0x100000,
                    kStepFollow = 0x4000, kStepNoHalt = 0x2000;
 
+// Cue times are u16 in units of 0.03 s. These match MagicQ's own conversions (FUN_1002ae104 / FUN_1002ae1d4),
+// including the display rounding that turns 0.09 into 0.10.
+double unitsToSeconds(uint32_t units)
+{
+    uint32_t h = uint32_t(float(units * 100) / 33.3333f);
+    if (units >= 3) {
+        static const int fix[10] = {0, 4, 3, 2, 1, 0, 4, 3, 2, 1};
+        h += uint32_t(fix[h % 10]);
+    }
+    return h / 100.0;
+}
+uint16_t secondsToUnits(double s)
+{
+    const float f = float(s);
+    if (f >= 0.09f) return uint16_t(int(f * 33.3333f));
+    return f < 0.059f ? uint16_t(f >= 0.029f) : 2;
+}
+
 Halt haltOf(uint32_t f)
 {
     if (f & kStepTc) return Halt::Timecode;
@@ -1214,6 +1239,12 @@ PbResult stackSteps(int pb1, QList<StepInfo> *out)
         s.ignoreTimecode = flags & kStepIgnoreTc;
         s.follow = flags & kStepFollow;
         s.timecode = int(tc);
+        uint64_t cue = 0;
+        uint16_t delay = 0, fade = 0;
+        if (q && rd(kCueStore + uint64_t(g_slide) + uint64_t(q) * 8, &cue) && cue && rd(cue + 0x44, &delay) && rd(cue + 0x46, &fade)) {
+            s.delay = unitsToSeconds(delay);
+            s.fade = unitsToSeconds(fade);
+        }
         *out << s;
     }
     return PbResult::Ok;
@@ -1265,6 +1296,40 @@ PbResult setStepTimecodes(int pb1, const QList<StepTimecode> &steps)
     fn<void (*)()>(g_stacksApply)();
     fn<void (*)()>(g_stackWindowsDirty)();
     log(QStringLiteral("playback %1: timecode of %2 step(s) set").arg(pb1).arg(steps.size()));
+    return PbResult::Ok;
+}
+
+PbResult setStepTimes(int pb1, const QList<StepTimes> &steps)
+{
+    int pb;
+    if (auto r = pbCheck(pb1, {&g_cueRecalcTimes, &g_refreshSoon, &g_stacksApply}, "setStepTimes", &pb); r != PbResult::Ok)
+        return r;
+    if (consoleLocked()) return PbResult::Locked;
+    const uint64_t stack = stackOf(pb);
+    uint64_t entries = 0;
+    uint16_t count = 0;
+    if (!stack || !rd(stack + 0x08, &entries) || !rd(stack + 0x18, &count) || !entries) return PbResult::NoStack;
+    QList<uint64_t> cues;
+    for (const StepTimes &s : steps) { // check all first
+        uint16_t q = 0;
+        uint64_t cue = 0;
+        if (s.index < 0 || s.index >= count || s.delay > 1900 || s.fade > 1900) return PbResult::BadCue;
+        if (!rd(entries + uint64_t(s.index) * kCueEntrySize + 0x14, &q) || !q
+            || !rd(kCueStore + uint64_t(g_slide) + uint64_t(q) * 8, &cue) || !cue)
+            return PbResult::BadCue;
+        cues << cue;
+    }
+    for (qsizetype i = 0; i < steps.size(); ++i) {
+        // FUN_10089ded8 (Timeline cue item, encoders C / D): one value for every group, then recalc + modified.
+        auto *t = reinterpret_cast<uint16_t *>(cues[i] + 0x28); // delays [0..6], fades [7..13]
+        if (steps[i].delay >= 0) std::fill(t, t + 7, secondsToUnits(steps[i].delay));
+        if (steps[i].fade >= 0) std::fill(t + 7, t + 14, secondsToUnits(steps[i].fade));
+        fn<void (*)(uint64_t)>(g_cueRecalcTimes)(cues[i]);
+        *reinterpret_cast<uint32_t *>(cues[i] + 0x8c) |= 0x101;
+    }
+    fn<void (*)()>(g_stacksApply)();
+    fn<void (*)()>(g_refreshSoon)();
+    log(QStringLiteral("playback %1: times of %2 step(s) set").arg(pb1).arg(steps.size()));
     return PbResult::Ok;
 }
 
@@ -1580,6 +1645,7 @@ PbResult stackTimecodeOptions(int, StackTimecodeOptions *o) { *o = StackTimecode
 PbResult setStackTimecodeOptions(int, const StackTimecodeChange &) { return PbResult::Unavailable; }
 PbResult stackSteps(int, QList<StepInfo> *o) { o->clear(); return PbResult::Unavailable; }
 PbResult setStepTimecodes(int, const QList<StepTimecode> &) { return PbResult::Unavailable; }
+PbResult setStepTimes(int, const QList<StepTimes> &) { return PbResult::Unavailable; }
 CueInfo cueInfo(int, int) { return {}; }
 QByteArray debugRead(uint64_t, bool, qint64, int, QString *err) { *err = QStringLiteral("unsupported"); return {}; }
 QList<HeadInfo> heads() { return {}; }
