@@ -232,7 +232,15 @@ Binding g_stacksApply{"stacks_apply", 0x1006e6020,
 // void stack_windows_dirty(void)
 Binding g_stackWindowsDirty{"stack_windows_dirty", 0x10071ba60, "a8f900f008113e912900805209010079093100790945007909750079c0035fd6"};
 
-Binding *const kBindings[] = {&g_pbTimecode, &g_pbTimecodeSet, &g_pbTimecodePlay, &g_pbTimecodePause, &g_tcSetCurrent,
+// void stack_recalc_times(stack *)   (cumulative step times, +0x58 of each step)
+Binding g_stackRecalcTimes{"stack_recalc_times", 0x1001a926c,
+    "e00600b4fa67bba9f85f01a9f65702a9f44f03a9fd7b04a9fd030191f30300aa"
+    "0830407908050034000080521500805214008052690640f93761019116008452"};
+// void stack_recalc_flags(stack *)   (stack +0x228 bits 5..7 from its steps; bit 7 = has Tc steps)
+Binding g_stackRecalcFlags{"stack_recalc_flags", 0x1001a9bdc,
+    "800300b4082842b90b7118120b2802b90a304079ea020034090440f9480900125f2100718202005448020034297100910300001408050071c00100542a0547b8"};
+
+Binding *const kBindings[] = {&g_stackRecalcTimes, &g_stackRecalcFlags, &g_pbTimecode, &g_pbTimecodeSet, &g_pbTimecodePlay, &g_pbTimecodePause, &g_tcSetCurrent,
                               &g_tcGenerate, &g_windowDirty, &g_stackSetTcOffset, &g_stacksApply, &g_stackWindowsDirty, &g_remoteExecLocal, &g_clearProgrammer, &g_resetProgCache, &g_selectHead,
                               &g_deselectHead, &g_deselectAll, &g_selectGroup, &g_markWindowsDirty,
                               &g_timingInit, &g_setAttr, &g_pbActivate, &g_pbGo, &g_pbRelease,
@@ -1160,6 +1168,106 @@ PbResult setStackTimecodeOptions(int pb1, const StackTimecodeChange &ch)
     return PbResult::Ok;
 }
 
+// ---- cue stack steps ----------------------------------------------------------
+namespace {
+// Step entry (0x70 bytes): +0 float id, +4 text[16], +0x14 u16 Q, +0x1c u32 flags, +0x20 u32 timecode.
+// Flags (Cue Stack window Wait/Halt columns): 0x10000 Tc, 0x20000 Rem, 0x40000 Sch, 0x100000 Ignore TC,
+// 0x4000 Follow, 0x2000 halt off ("No").
+constexpr uint32_t kStepTc = 0x10000, kStepRem = 0x20000, kStepSch = 0x40000, kStepIgnoreTc = 0x100000,
+                   kStepFollow = 0x4000, kStepNoHalt = 0x2000;
+
+Halt haltOf(uint32_t f)
+{
+    if (f & kStepTc) return Halt::Timecode;
+    if (f & kStepSch) return Halt::Schedule;
+    if (f & kStepRem) return Halt::Remote;
+    return (f & kStepNoHalt) ? Halt::No : Halt::Yes;
+}
+}
+
+PbResult stackSteps(int pb1, QList<StepInfo> *out)
+{
+    out->clear();
+    if (pb1 < 1 || pb1 > kPlaybacks) return PbResult::NotAllowed;
+    if (!init() || !g_selectHead.fn) return PbResult::Unavailable;
+    const uint64_t stack = stackOf(pb1 - 1);
+    uint64_t entries = 0;
+    uint16_t count = 0;
+    if (!stack) return PbResult::NoStack;
+    if (!rd(stack + 0x08, &entries) || !rd(stack + 0x18, &count)) return PbResult::Unavailable;
+    for (int i = 0; i < count && entries; ++i) {
+        uint8_t e[kCueEntrySize];
+        if (!safeRead(entries + uint64_t(i) * kCueEntrySize, e, sizeof e)) return PbResult::Unavailable;
+        float id;
+        uint16_t q;
+        uint32_t flags, tc;
+        memcpy(&id, e, 4);
+        memcpy(&q, e + 0x14, 2);
+        memcpy(&flags, e + 0x1c, 4);
+        memcpy(&tc, e + 0x20, 4);
+        StepInfo s;
+        s.index = i;
+        s.id = double(id);
+        s.text = QString::fromUtf8(reinterpret_cast<const char *>(e + 4), qstrnlen(reinterpret_cast<const char *>(e + 4), 16)).trimmed();
+        s.q = q;
+        s.halt = haltOf(flags);
+        s.ignoreTimecode = flags & kStepIgnoreTc;
+        s.follow = flags & kStepFollow;
+        s.timecode = int(tc);
+        *out << s;
+    }
+    return PbResult::Ok;
+}
+
+PbResult setStepTimecodes(int pb1, const QList<StepTimecode> &steps)
+{
+    int pb;
+    if (auto r = pbCheck(pb1, {&g_stackRecalcTimes, &g_stackRecalcFlags, &g_stackChanged, &g_stacksApply, &g_stackWindowsDirty},
+                         "setStepTimecodes", &pb); r != PbResult::Ok)
+        return r;
+    if (consoleLocked()) return PbResult::Locked;
+    const uint64_t stack = stackOf(pb);
+    if (!stack) return PbResult::NoStack;
+    uint64_t entries = 0;
+    uint16_t count = 0;
+    if (!rd(stack + 0x08, &entries) || !rd(stack + 0x18, &count) || !entries) return PbResult::NoStack;
+    // Check everything first: indexes, then the Tc order the stack would end up with.
+    QList<uint32_t> flags(count), tcs(count);
+    for (int i = 0; i < count; ++i)
+        if (!rd(entries + uint64_t(i) * kCueEntrySize + 0x1c, &flags[i]) || !rd(entries + uint64_t(i) * kCueEntrySize + 0x20, &tcs[i]))
+            return PbResult::Unavailable;
+    for (const StepTimecode &s : steps) {
+        if (s.index < 0 || s.index >= count || s.timecode < -1) return PbResult::BadCue;
+        if (s.timecode == kNoTimecode) { // off Tc: back to what the step was; the time stays stored, as MagicQ does
+            flags[s.index] &= ~kStepTc;
+            continue;
+        }
+        // Only the Halt kind changes; Wait settings (Follow, …) stay and show again once the step is off Tc.
+        flags[s.index] = (flags[s.index] & ~(kStepRem | kStepSch | kStepIgnoreTc)) | kStepTc;
+        tcs[s.index] = uint32_t(s.timecode);
+    }
+    int64_t last = -1;
+    for (int i = 0; i < count; ++i) {
+        if (!(flags[i] & kStepTc) || (flags[i] & kStepIgnoreTc)) continue;
+        if (int64_t(tcs[i]) <= last) return PbResult::OutOfOrder;
+        last = tcs[i];
+    }
+    for (const StepTimecode &s : steps) {
+        auto *e = reinterpret_cast<uint8_t *>(entries + uint64_t(s.index) * kCueEntrySize);
+        memcpy(e + 0x1c, &flags[s.index], 4);
+        memcpy(e + 0x20, &tcs[s.index], 4);
+    }
+    // The Timeline window's commit after adding a cue at a time (FUN_1008dc0f8), without its Reorder TC.
+    fn<void (*)(uint64_t)>(g_stackRecalcTimes)(stack);
+    fn<void (*)(uint64_t)>(g_stackRecalcFlags)(stack);
+    *reinterpret_cast<uint32_t *>(stack + 0x228) |= 8;
+    fn<int (*)(uint64_t)>(g_stackChanged)(stack);
+    fn<void (*)()>(g_stacksApply)();
+    fn<void (*)()>(g_stackWindowsDirty)();
+    log(QStringLiteral("playback %1: timecode of %2 step(s) set").arg(pb1).arg(steps.size()));
+    return PbResult::Ok;
+}
+
 namespace {
 // Shared checks for internal timecode control: controllable, active, has a stack on internal timecode.
 PbResult timecodeCheck(int pb1, const Binding &b, const char *what, int *pb)
@@ -1470,6 +1578,8 @@ PbResult timecodeSet(int) { return PbResult::Unavailable; }
 PbResult timecodeGenerate(GenerateMode, int, bool, int) { return PbResult::Unavailable; }
 PbResult stackTimecodeOptions(int, StackTimecodeOptions *o) { *o = StackTimecodeOptions{}; return PbResult::Unavailable; }
 PbResult setStackTimecodeOptions(int, const StackTimecodeChange &) { return PbResult::Unavailable; }
+PbResult stackSteps(int, QList<StepInfo> *o) { o->clear(); return PbResult::Unavailable; }
+PbResult setStepTimecodes(int, const QList<StepTimecode> &) { return PbResult::Unavailable; }
 CueInfo cueInfo(int, int) { return {}; }
 QByteArray debugRead(uint64_t, bool, qint64, int, QString *err) { *err = QStringLiteral("unsupported"); return {}; }
 QList<HeadInfo> heads() { return {}; }

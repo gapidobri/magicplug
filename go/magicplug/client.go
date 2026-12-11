@@ -732,6 +732,40 @@ func (c *Client) SetStackTimecode(pb int, ch StackTimecodeChange) (StackTimecode
 	return r, err
 }
 
+// Step is one step of a cue stack.
+type Step struct {
+	Index          int       `json:"index"` // 0-based position in the stack
+	Cue            float64   `json:"cue"`   // cue id as shown
+	Text           string    `json:"text"`
+	Q              int       `json:"q"`              // cue store number
+	Halt           string    `json:"halt"`           // yes, no, timecode, remote, schedule
+	Follow         bool      `json:"follow"`         // Wait column "Foll" (shown when not on Tc)
+	IgnoreTimecode bool      `json:"ignoreTimecode"` // "Yes/No (Ignore TC)"
+	Timecode       *Timecode `json:"timecode"`       // set when Halt is "timecode"
+}
+
+// Steps returns the steps of playback pb's cue stack (1..202).
+func (c *Client) Steps(pb int) ([]Step, error) {
+	var r struct{ Steps []Step }
+	err := c.Call("stack.steps", map[string]any{"playback": pb}, &r)
+	return r.Steps, err
+}
+
+// StepTimecode sets one step (0-based Index) to Halt "Tc" at Timecode (MagicQ hundredths), or takes it
+// off Tc (back to what it was before) when Timecode is nil.
+type StepTimecode struct {
+	Index    int  `json:"index"`
+	Timecode *int `json:"timecode"`
+}
+
+// SetStepTimecodes sets the timecode of several steps of playback pb (1..10) in one edit and returns the
+// stack's steps. It is refused when the Tc steps would not be in increasing time order. Needs "cue.edit".
+func (c *Client) SetStepTimecodes(pb int, steps []StepTimecode) ([]Step, error) {
+	var r struct{ Steps []Step }
+	err := c.Call("stack.steps.timecode", map[string]any{"playback": pb, "steps": steps}, &r)
+	return r.Steps, err
+}
+
 // OnTimecode calls fn whenever the main timecode changes (simulator, decoded or generated), once per frame.
 func (c *Client) OnTimecode(fn func(Timecode)) error {
 	return c.On("timecode", func(raw json.RawMessage) {

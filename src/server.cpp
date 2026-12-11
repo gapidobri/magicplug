@@ -70,7 +70,7 @@ const QHash<QString, QString> &methodPermissions()
         add("programmer", {"programmer.clear", "programmer.intensity", "programmer.attribute", "selection.add",
                            "selection.remove", "selection.clear", "selection.group"});
         add("cue.edit", {"cue.record", "cue.update", "cue.set", "cue.create", "stack.add", "stack.remove", "cue.delete",
-                          "stack.timecode.set"});
+                          "stack.timecode.set", "stack.steps.timecode"});
         add("timecode", {"timecode.simulator", "timecode.play", "timecode.pause", "timecode.set", "timecode.generate"});
         add("remote.command", {"command"});
         add("ui", {"menu.add", "menu.remove"});
@@ -413,6 +413,7 @@ QString pbError(native::PbResult r)
     case native::PbResult::Locked: return QStringLiteral("console is locked");
     case native::PbResult::Refused: return QStringLiteral("MagicQ did not record");
     case native::PbResult::ExternalTimecode: return QStringLiteral("cue stack is set to External timecode");
+    case native::PbResult::OutOfOrder: return QStringLiteral("timecode steps would be out of order (each Tc step must be later than the one before)");
     case native::PbResult::SimulatorOff: return QStringLiteral("the Timecode Simulator is off (timecode.simulator on:true)");
     default: return native::status();
     }
@@ -492,7 +493,7 @@ void dispatch(Client *c, const QByteArray &line)
                                                    QStringLiteral("selection.add"), QStringLiteral("selection.remove"),
                                                    QStringLiteral("selection.clear"), QStringLiteral("selection.group"),
                                                    QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"), QStringLiteral("programmer.get"), QStringLiteral("playback.get"), QStringLiteral("timecode.get"), QStringLiteral("playback.go"), QStringLiteral("playback.release"),
-                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("playback.timecode.play"), QStringLiteral("playback.timecode.pause"), QStringLiteral("playback.timecode.set"), QStringLiteral("timecode.simulator"), QStringLiteral("timecode.play"), QStringLiteral("timecode.pause"), QStringLiteral("timecode.set"), QStringLiteral("timecode.generate"), QStringLiteral("stack.timecode.get"), QStringLiteral("stack.timecode.set"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("cue.record"), QStringLiteral("cue.update"), QStringLiteral("cue.set"), QStringLiteral("cue.get"), QStringLiteral("cue.create"), QStringLiteral("stack.add"), QStringLiteral("stack.remove"), QStringLiteral("cue.delete"), QStringLiteral("exec.get"), QStringLiteral("exec.press"), QStringLiteral("exec.activate"), QStringLiteral("exec.release"), QStringLiteral("plugins.list"),
+                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("playback.timecode.play"), QStringLiteral("playback.timecode.pause"), QStringLiteral("playback.timecode.set"), QStringLiteral("timecode.simulator"), QStringLiteral("timecode.play"), QStringLiteral("timecode.pause"), QStringLiteral("timecode.set"), QStringLiteral("timecode.generate"), QStringLiteral("stack.timecode.get"), QStringLiteral("stack.timecode.set"), QStringLiteral("stack.steps"), QStringLiteral("stack.steps.timecode"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("cue.record"), QStringLiteral("cue.update"), QStringLiteral("cue.set"), QStringLiteral("cue.get"), QStringLiteral("cue.create"), QStringLiteral("stack.add"), QStringLiteral("stack.remove"), QStringLiteral("cue.delete"), QStringLiteral("exec.get"), QStringLiteral("exec.press"), QStringLiteral("exec.activate"), QStringLiteral("exec.release"), QStringLiteral("plugins.list"),
                                                    QStringLiteral("plugins.start"), QStringLiteral("plugins.stop"), QStringLiteral("plugins.restart"), QStringLiteral("plugins.reload"),
                                                    QStringLiteral("plugins.enable"), QStringLiteral("plugins.disable"), QStringLiteral("plugins.stopAll"), QStringLiteral("plugins.refresh"),
                                                    QStringLiteral("settings.get"), QStringLiteral("settings.set"),
@@ -907,6 +908,44 @@ void dispatch(Client *c, const QByteArray &line)
         if (r == native::PbResult::Ok) return reply(c, id, QJsonObject{});
         return fail(c, id, r == native::PbResult::Unavailable ? Unavailable
                          : r == native::PbResult::NotAllowed ? NotPermitted : InvalidParams, pbError(r));
+    }
+    if (method == QLatin1String("stack.steps") || method == QLatin1String("stack.steps.timecode")) {
+        const int pb = p.value(QStringLiteral("playback")).toInt(0);
+        native::PbResult r = native::PbResult::Ok;
+        if (method == QLatin1String("stack.steps.timecode")) {
+            QList<native::StepTimecode> steps;
+            for (const QJsonValue &v : p.value(QStringLiteral("steps")).toArray()) {
+                const QJsonObject o = v.toObject();
+                int tc = 0;
+                const QJsonValue t = o.value(QStringLiteral("timecode"));
+                if (t.isNull()) tc = native::kNoTimecode;
+                if (!o.value(QStringLiteral("index")).isDouble() || (!t.isNull() && (!parseTime(t, &tc) || tc < 0)))
+                    return fail(c, id, InvalidParams, QStringLiteral("steps: [{index (0-based), timecode (hundredths, \"hh/mm/ss.ff\", or null for no Tc)}]"));
+                steps << native::StepTimecode{o.value(QStringLiteral("index")).toInt(), tc};
+            }
+            if (steps.isEmpty()) return fail(c, id, InvalidParams, QStringLiteral("steps: [{index, timecode}], at least one"));
+            if (!takeToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many actions per second"));
+            r = native::setStepTimecodes(pb, steps);
+        }
+        QList<native::StepInfo> list;
+        if (r == native::PbResult::Ok) r = native::stackSteps(pb, &list);
+        if (r != native::PbResult::Ok)
+            return fail(c, id, r == native::PbResult::Unavailable ? Unavailable
+                             : r == native::PbResult::NotAllowed ? NotPermitted : InvalidParams,
+                        r == native::PbResult::NotAllowed && method == QLatin1String("stack.steps")
+                            ? QStringLiteral("playback: 1..%1").arg(native::kPlaybacks)
+                            : r == native::PbResult::BadCue ? QStringLiteral("no such step index (or negative timecode)") : pbError(r));
+        static const char *const haltNames[] = {"yes", "no", "timecode", "remote", "schedule"};
+        QJsonArray steps;
+        for (const native::StepInfo &s : list) {
+            QJsonObject o{{QStringLiteral("index"), s.index}, {QStringLiteral("cue"), s.id}, {QStringLiteral("text"), s.text},
+                          {QStringLiteral("q"), s.q}, {QStringLiteral("halt"), QLatin1String(haltNames[int(s.halt)])}};
+            if (s.ignoreTimecode) o.insert(QStringLiteral("ignoreTimecode"), true);
+            if (s.follow) o.insert(QStringLiteral("follow"), true);
+            if (s.halt == native::Halt::Timecode) o.insert(QStringLiteral("timecode"), timecodeFields(s.timecode));
+            steps << o;
+        }
+        return reply(c, id, QJsonObject{{QStringLiteral("playback"), pb}, {QStringLiteral("steps"), steps}});
     }
     if (method == QLatin1String("stack.timecode.get") || method == QLatin1String("stack.timecode.set")) {
         const int pb = p.value(QStringLiteral("playback")).toInt(0);

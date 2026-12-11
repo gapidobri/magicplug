@@ -115,7 +115,7 @@ bool stackRevisions(StackRev out[kPlaybacks]);
 // Only playbacks 1..10 can be controlled: those are always available in MagicQ PC; higher
 // numbers depend on MagicQ's licence/hardware checks, which we don't call or copy.
 constexpr int kControllablePlaybacks = 10;
-enum class PbResult { Ok, Unavailable, NotAllowed, NoStack, NotActive, BadCue, Locked, Refused, ExternalTimecode, SimulatorOff };
+enum class PbResult { Ok, Unavailable, NotAllowed, NoStack, NotActive, BadCue, Locked, Refused, ExternalTimecode, SimulatorOff, OutOfOrder };
 PbResult playbackGo(int pb);                    // Go; activates an inactive playback
 PbResult playbackRelease(int pb);
 PbResult playbackLevel(int pb, double percent); // fader level 0..100
@@ -153,6 +153,26 @@ struct StackTimecodeChange {
 };
 // Playbacks 1..10. Like the options window: loop in/out are >= 0 and kept in order (in <= out).
 PbResult setStackTimecodeOptions(int playback, const StackTimecodeChange &change);
+
+// ---- cue stack steps and their timecode (Halt "Tc") ----
+enum class Halt { Yes, No, Timecode, Remote, Schedule };
+struct StepInfo {
+    int index = 0;          // 0-based position in the stack
+    double id = 0;          // cue id as shown
+    QString text;
+    int q = 0;              // cue store number
+    Halt halt = Halt::Yes;
+    bool ignoreTimecode = false; // "Yes/No (Ignore TC)"
+    bool follow = false;         // Wait column "Foll" (shown only when not on Tc)
+    int timecode = 0;       // hundredths, meaningful when halt == Timecode
+};
+PbResult stackSteps(int playback, QList<StepInfo> *out); // playbacks 1..202
+constexpr int kNoTimecode = -1;
+struct StepTimecode { int index; int timecode; }; // timecode kNoTimecode: take the step off Tc (Halt Yes)
+// Sets the given steps to Halt "Tc" at the given times in one edit (playbacks 1..10), the way the Timeline
+// window's "add cue at time" commits. Refused (BadCue) for a bad index, and (OutOfOrder) when the stack's Tc
+// steps would no longer be in increasing time order.
+PbResult setStepTimecodes(int playback, const QList<StepTimecode> &steps);
 
 // Move on-screen fader 1..10 like a physical (non-motorised) fader, e.g. from a MIDI controller.
 // The level follows straight away: MagicQ's pick-up compares with the on-screen fader's position,

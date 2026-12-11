@@ -95,7 +95,7 @@ Manager) are not plugins and are not restricted; the socket only accepts the use
 | `playback.control` | `playback.go/release/level/jump`, `playback.timecode.play/pause/set`, `fader.move` |
 | `exec.control` | `exec.press/activate/release` |
 | `programmer` | `programmer.clear/intensity/attribute`, `selection.add/remove/clear/group` |
-| `cue.edit` | `cue.record/update/set/create/delete`, `stack.add/remove`, `stack.timecode.set` |
+| `cue.edit` | `cue.record/update/set/create/delete`, `stack.add/remove`, `stack.timecode.set`, `stack.steps.timecode` |
 | `timecode` | `timecode.simulator/play/pause/set/generate` |
 | `remote.command` | `command` |
 | `ui` | `menu.add/remove` |
@@ -175,6 +175,17 @@ changes the given options of Cue Stack, View Options, Timecode and returns them.
 are clamped at 0 and kept in order like the options window: setting loop in above loop out moves loop out up, and the
 other way round. With `loop` on, the internal timecode jumps back to loop in when it passes loop out (loop out 0 =
 no loop). This edits the show.
+
+### Cue stack steps and their timecode: `stack.steps` / `stack.steps.timecode`
+`stack.steps {playback}` (1..202) → `{playback, steps: [{index, cue, text, q, halt, follow?, ignoreTimecode?, timecode?}]}`.
+`index` is the 0-based position, `cue` the id as shown, `halt` one of `yes`, `no`, `timecode`, `remote`, `schedule`;
+`follow` is the Wait column's "Foll"; `timecode` (as in `timecode.get`) is present for `halt: "timecode"` steps.
+
+`stack.steps.timecode {playback (1..10), steps: [{index, timecode}]}` (permission `cue.edit`) sets the given steps
+to Halt "Tc" at those times (hundredths or text) in one edit, or takes a step off Tc with `timecode: null` (it goes
+back to what it was; Wait settings such as Follow are kept either way). It is refused when the stack's Tc steps would
+not be in increasing time order, so move several steps in one call (a ripple), in any order. Steps are not reordered.
+Afterwards MagicQ re-syncs a running stack, as when its Timeline window adds a cue at a time. Returns the steps.
 
 ### Event `playback.released`
 `{"event":"playback.released","data":{"playback":1}}`

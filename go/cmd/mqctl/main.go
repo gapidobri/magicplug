@@ -17,6 +17,8 @@
 //	mqctl tcsim on|off         Timecode Simulator on/off;  mqctl tcstart / tcstop   run / stop it
 //	mqctl tcmain 00:01:00      set the main timecode (simulator / free-running generation)
 //	mqctl tcgen off|on|pb 1|00:01:00   timecode generation (W0, W1, W2 from playback 1, Q<time>)
+//	mqctl steps 1              playback 1's steps (halt, timecode)
+//	mqctl steptc 1 0=0:05 2=0:12.5 3=none   set steps (0-based) to Tc at those times (none: off Tc), in one edit
 //	mqctl stacktc 1 [offset=1:00] [loop=on|off] [in=10] [out=20]   playback 1's stack timecode options
 //	mqctl tcwatch [pb...]  print every timecode change live (only those playbacks if given)
 //	mqctl cues             print every cue Go / release live
@@ -235,6 +237,34 @@ func main() {
 		}
 		if err = c.Call(method, p, &st); err == nil {
 			fmt.Printf("PB%d external=%v offset=%s loop=%v in=%s out=%s\n", st.Playback, st.External, st.Offset.Text, st.Loop, st.LoopIn.Text, st.LoopOut.Text)
+		}
+	case "steps", "steptc":
+		pb := int(num(a, 1, 0))
+		var r struct{ Steps []magicplug.Step }
+		if a[0] == "steps" {
+			err = c.Call("stack.steps", map[string]any{"playback": pb}, &r)
+		} else {
+			var steps []map[string]any
+			for _, kv := range a[min(2, len(a)):] {
+				k, v, _ := strings.Cut(kv, "=")
+				i, _ := strconv.Atoi(k)
+				var tc any = v
+				if v == "none" {
+					tc = nil
+				}
+				steps = append(steps, map[string]any{"index": i, "timecode": tc})
+			}
+			err = c.Call("stack.steps.timecode", map[string]any{"playback": pb, "steps": steps}, &r)
+		}
+		for _, st := range r.Steps {
+			tc := ""
+			if st.Timecode != nil {
+				tc = st.Timecode.Text
+			}
+			if st.Follow {
+				tc += " (follow)"
+			}
+			fmt.Printf("%2d  cue %-5g %-16q Q%-4d halt=%-8s %s\n", st.Index, st.Cue, st.Text, st.Q, st.Halt, tc)
 		}
 	case "tcwatch":
 		var pbs []int
