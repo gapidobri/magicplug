@@ -11,6 +11,10 @@
 //	mqctl delcue 19        delete cue store cue Q19 (refused while a stack uses it)
 //	mqctl watch            print the selection whenever it changes
 //	mqctl pb               playback states
+//	mqctl tc               print the timecode (main + playbacks on internal timecode)
+//	mqctl tcplay 1 / tcpause 1   play / pause playback 1's internal timecode
+//	mqctl tcset 1 00:01:30.00    set playback 1's internal timecode
+//	mqctl tcwatch [pb...]  print every timecode change live (only those playbacks if given)
 //	mqctl cues             print every cue Go / release live
 //	mqctl go 1             Go on playback 1 (1..10)
 //	mqctl rel 1            release playback 1
@@ -161,6 +165,42 @@ func main() {
 					fmt.Printf("PB%-3d off           %d cue(s)\n", pb.Playback, pb.Cues)
 				}
 			}
+		}
+	case "tc":
+		var m magicplug.Timecode
+		var ps []magicplug.PlaybackTimecode
+		if m, ps, err = c.Timecodes(); err == nil {
+			fmt.Printf("main  %s  (value %d, simulator %v)\n", m.Text, m.Value, m.Simulator)
+			for _, t := range ps {
+				fmt.Printf("PB%-3d %s  (value %d, stopped %v)\n", t.Playback, t.Text, t.Value, t.Stopped)
+			}
+		}
+	case "tcplay":
+		err = c.PlaybackTimecodePlay(int(num(a, 1, 0)))
+	case "tcpause":
+		err = c.PlaybackTimecodePause(int(num(a, 1, 0)))
+	case "tcset":
+		if len(a) < 3 {
+			err = fmt.Errorf("usage: mqctl tcset <playback> <time>")
+			break
+		}
+		err = c.PlaybackTimecodeSetText(int(num(a, 1, 0)), a[2])
+	case "tcwatch":
+		var pbs []int
+		for i := 1; i < len(a); i++ {
+			pbs = append(pbs, int(num(a, i, 0)))
+		}
+		if len(pbs) == 0 {
+			err = c.OnTimecode(func(t magicplug.Timecode) { fmt.Printf("main  %s sim=%v\n", t.Text, t.Simulator) })
+		}
+		if err == nil {
+			err = c.OnPlaybackTimecode(func(t magicplug.PlaybackTimecode) {
+				fmt.Printf("PB%-3d %s stopped=%v\n", t.Playback, t.Text, t.Stopped)
+			}, pbs...)
+		}
+		if err == nil {
+			fmt.Println("watching timecode (Ctrl+C to stop)")
+			err = c.Wait()
 		}
 	case "go":
 		err = c.PlaybackGo(int(num(a, 1, 0)))

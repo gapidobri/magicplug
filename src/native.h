@@ -80,6 +80,24 @@ struct CueInfo {
 };
 CueInfo cueInfo(int pb, int cueIndex);
 
+// ---- timecode (read-only, GUI thread) ----
+// MagicQ keeps timecode as a signed count of hundredths: h*360000 + m*6000 + s*100 + ff, where ff is
+// the frame number for external timecode and 1/100 s for a cue stack's internal timecode.
+struct Timecode {
+    int value = 0;
+    bool simulator = false; // main timecode only: the Timecode Simulator is running
+};
+// The timecode the Status Display shows (decoded, generated or simulated).
+bool mainTimecode(Timecode *out);
+struct PlaybackTimecode {
+    int playback = 0;     // 1-based
+    int value = 0;
+    bool stopped = false; // the stack's internal timecode is paused
+};
+// Active playbacks whose cue stack is not set to External timecode (each runs its own internal timecode
+// from 0 when activated), with the time the Cue Stack window shows.
+QList<PlaybackTimecode> playbackTimecodes(bool *ok = nullptr);
+
 // Change counters MagicQ itself bumps for network sync: cue+0x74 (cue_changed) and
 // stack+0x48 (stack_changed). Cheap to poll.
 bool cueRevisions(QHash<int, uint32_t> *rev); // Q -> revision, every cue in the cue store
@@ -95,12 +113,18 @@ bool stackRevisions(StackRev out[kPlaybacks]);
 // Only playbacks 1..10 can be controlled: those are always available in MagicQ PC; higher
 // numbers depend on MagicQ's licence/hardware checks, which we don't call or copy.
 constexpr int kControllablePlaybacks = 10;
-enum class PbResult { Ok, Unavailable, NotAllowed, NoStack, NotActive, BadCue, Locked, Refused };
+enum class PbResult { Ok, Unavailable, NotAllowed, NoStack, NotActive, BadCue, Locked, Refused, ExternalTimecode };
 PbResult playbackGo(int pb);                    // Go; activates an inactive playback
 PbResult playbackRelease(int pb);
 PbResult playbackLevel(int pb, double percent); // fader level 0..100
 PbResult playbackJump(int pb, int cueIndex);    // go to cue by 0-based position
 int cueIndexById(int pb, double cueId);         // -1 if not found
+
+// Internal timecode control (GUI thread; playbacks 1..10, active, stack not set to External timecode).
+// The functions the Cue Stack window's soft button X and the cue stack macro "I" use.
+enum class TimecodeAction { Play, Pause };
+PbResult playbackTimecodeControl(int playback, TimecodeAction action);
+PbResult playbackTimecodeSet(int playback, int value); // MagicQ hundredths, as PlaybackTimecode::value
 
 // Move on-screen fader 1..10 like a physical (non-motorised) fader, e.g. from a MIDI controller.
 // The level follows straight away: MagicQ's pick-up compares with the on-screen fader's position,

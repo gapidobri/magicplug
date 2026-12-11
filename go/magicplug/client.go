@@ -16,6 +16,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -585,6 +587,92 @@ func (c *Client) OnProgrammerChanged(fn func(heads, values int)) error {
 	})
 }
 
+// Timecode is a MagicQ timecode. Value is MagicQ's own count of hundredths
+// (h*360000 + m*6000 + s*100 + ff); Frames is the frame number for external timecode and
+// hundredths of a second for a cue stack's internal timecode. All parts are negative for a negative time.
+type Timecode struct {
+	Value     int    `json:"value"`
+	Text      string `json:"text"` // as MagicQ shows it, e.g. "00/01/02.03"
+	Hours     int    `json:"hours"`
+	Minutes   int    `json:"minutes"`
+	Seconds   int    `json:"seconds"`
+	Frames    int    `json:"frames"`
+	Simulator bool   `json:"simulator"` // main timecode only: the Timecode Simulator is running
+}
+
+// PlaybackTimecode is the internal timecode of a playback whose cue stack runs on internal timecode.
+type PlaybackTimecode struct {
+	Timecode
+	Playback int  `json:"playback"`
+	Stopped  bool `json:"stopped"` // the stack's timecode is paused
+}
+
+// Timecodes returns the main timecode (what the Status Display shows) and the internal timecode
+// of every active playback whose cue stack is not set to External timecode.
+func (c *Client) Timecodes() (main Timecode, playbacks []PlaybackTimecode, err error) {
+	var r struct {
+		Main      Timecode
+		Playbacks []PlaybackTimecode
+	}
+	err = c.Call("timecode.get", nil, &r)
+	return r.Main, r.Playbacks, err
+}
+
+// PlaybackTimecodePlay starts (resumes) the internal timecode of playback pb (1..10). The playback must be
+// active and its cue stack not set to External timecode. Same as cue stack macro I1001.
+func (c *Client) PlaybackTimecodePlay(pb int) error {
+	return c.Call("playback.timecode.play", map[string]any{"playback": pb}, nil)
+}
+
+// PlaybackTimecodePause pauses the internal timecode of playback pb (1..10). Same as cue stack macro I1000.
+func (c *Client) PlaybackTimecodePause(pb int) error {
+	return c.Call("playback.timecode.pause", map[string]any{"playback": pb}, nil)
+}
+
+// PlaybackTimecodeSet jumps the internal timecode of playback pb (1..10) to value (MagicQ hundredths, as
+// Timecode.Value), like typing a time and pressing soft button X in the Cue Stack window: the stack follows
+// to the matching cue, and a paused timecode stays paused at the new time.
+func (c *Client) PlaybackTimecodeSet(pb, value int) error {
+	return c.Call("playback.timecode.set", map[string]any{"playback": pb, "value": value}, nil)
+}
+
+// PlaybackTimecodeSetText is PlaybackTimecodeSet with a time as MagicQ shows it ("00/01/30.00") or
+// "hh:mm:ss.ff"; shorter forms count from the right ("90", "1:30.5").
+func (c *Client) PlaybackTimecodeSetText(pb int, text string) error {
+	return c.Call("playback.timecode.set", map[string]any{"playback": pb, "text": text}, nil)
+}
+
+// OnTimecode calls fn whenever the main timecode changes (simulator, decoded or generated), once per frame.
+func (c *Client) OnTimecode(fn func(Timecode)) error {
+	return c.On("timecode", func(raw json.RawMessage) {
+		var t Timecode
+		if json.Unmarshal(raw, &t) == nil {
+			fn(t)
+		}
+	})
+}
+
+// OnPlaybackTimecode calls fn whenever a playback's internal timecode changes (about every 30 ms while
+// it runs), for active playbacks whose cue stack is not set to External timecode. With playbacks given,
+// only those playbacks' timecode is sent; with none, every playback's.
+func (c *Client) OnPlaybackTimecode(fn func(PlaybackTimecode), playbacks ...int) error {
+	h := func(raw json.RawMessage) {
+		var t PlaybackTimecode
+		if json.Unmarshal(raw, &t) == nil {
+			fn(t)
+		}
+	}
+	if len(playbacks) == 0 {
+		return c.On("playback.timecode", h)
+	}
+	for _, pb := range playbacks {
+		if err := c.On(fmt.Sprintf("playback.timecode:%d", pb), h); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ProgValue is one attribute value in the programmer.
 type ProgValue struct {
 	Attr  int    `json:"attr"`  // attribute number
@@ -677,11 +765,30 @@ func (c *Client) Log(format string, args ...any) error {
 
 // On registers a handler for a server event and subscribes to it.
 // Handlers run on their own goroutine and may call back into the client.
+//
+// Per-playback events (cue.go, playback.released, playback.level, stack.changed, playback.timecode)
+// can be scoped to one playback as "<event>:<n>", e.g. "playback.timecode:1": MagicQ then only sends
+// that playback's events, and fn only sees them.
 func (c *Client) On(event string, fn func(json.RawMessage)) error {
+	base := event
+	if i := strings.LastIndexByte(event, ':'); i >= 0 {
+		if pb, err := strconv.Atoi(event[i+1:]); err == nil {
+			base, fn = event[:i], onlyPlayback(pb, fn)
+		}
+	}
 	c.mu.Lock()
-	c.on[event] = append(c.on[event], fn)
+	c.on[base] = append(c.on[base], fn)
 	c.mu.Unlock()
 	return c.Call("subscribe", map[string]any{"events": []string{event}}, nil)
+}
+
+func onlyPlayback(pb int, fn func(json.RawMessage)) func(json.RawMessage) {
+	return func(raw json.RawMessage) {
+		var e struct{ Playback int }
+		if json.Unmarshal(raw, &e) == nil && e.Playback == pb {
+			fn(raw)
+		}
+	}
 }
 
 // AddMenuItem adds an item to MagicQ's "magicplug" menu. It is removed when the plugin disconnects.

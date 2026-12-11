@@ -56,7 +56,9 @@ event     {"event": "<name>", "data": {…}}
 Rate limit for every method that changes MagicQ (`command`, `programmer.*`, `selection.*`): 20/s sustained, burst 40 (error 12).
 
 ## Events
-`hello` lists every event in `events`; `subscribe` refuses unknown names. Each check runs only while at least one
+`hello` lists every event in `events`; `subscribe` refuses unknown names. The per-playback events (`cue.go`,
+`playback.released`, `playback.level`, `stack.changed`, `playback.timecode`) can be scoped to one playback by
+subscribing to `<event>:<n>`, e.g. `playback.timecode:1` for PB1 only; events still arrive under the plain name. Each check runs only while at least one
 plugin is subscribed. The first check after subscribing records a baseline, so read the current state with the
 matching `*.get` method.
 
@@ -70,6 +72,8 @@ matching `*.get` method.
 | `programmer.changed` | `{heads, values}` | programmer contents changed; call `programmer.get` for them (250 ms) |
 | `selection.changed` | `{heads: [...]}` | selection changed (250 ms) |
 | `exec.changed` | `{grid}` | something View Execute shows in that grid changed: item state, colour, text, layout; call `exec.get` (50 ms) |
+| `timecode` | `{value, text, hours, minutes, seconds, frames, simulator}` | the main timecode (what the Status Display shows: simulator, LTC/MIDI/Art-Net decode or generation) changed, once per frame (10 ms) |
+| `playback.timecode` | `{playback, value, text, hours, minutes, seconds, frames, stopped}` | the internal timecode of an active playback (stack not set to External timecode) changed, up to 100/s (10 ms) |
 | `window.front` | `{name}` e.g. `"Patch"`, `"Prog"`, `"Output"` | a MagicQ window came to the front |
 | `menu.triggered` | `{id}` | always delivered, to the plugin that added the item |
 | `settings.changed` | `{values}` | this plugin's settings changed (Manager, `settings.set`, file edit); only sent to that plugin |
@@ -88,7 +92,7 @@ Manager) are not plugins and are not restricted; the socket only accepts the use
 | permission | methods |
 |---|---|
 | (always) | reading: `hello`, `ping`, `log`, `*.get`, `patch.heads`, `attributes.list`, `plugins.list`, `subscribe`, own `settings.*`, stopping/restarting yourself |
-| `playback.control` | `playback.go/release/level/jump`, `fader.move` |
+| `playback.control` | `playback.go/release/level/jump`, `playback.timecode.play/pause/set`, `fader.move` |
 | `exec.control` | `exec.press/activate/release` |
 | `programmer` | `programmer.clear/intensity/attribute`, `selection.add/remove/clear/group` |
 | `cue.edit` | `cue.record/update/set/create/delete`, `stack.add/remove` |
@@ -122,6 +126,32 @@ Otherwise it fails with error 13.
 `{"event":"cue.go","data":{"playback":1,"index":1,"cue":2,"text":"beta","cues":3}}`: a playback went to a cue
 (Go, activation, or a jump), including a Go back to the same cue. `text` is the cue's Text column, so plugins can
 react to tags like `@rain start`. Checked every 10 ms while subscribed, because MagicQ's Go flag lasts one frame (~30 ms).
+
+### Timecode: `timecode.get`, events `timecode` and `playback.timecode`
+`timecode.get` → `{main: {value, text, hours, minutes, seconds, frames, simulator}, playbacks: [{playback, value, text, hours, minutes, seconds, frames, stopped}]}`.
+`value` is MagicQ's own encoding, a signed count of hundredths: `h*360000 + m*6000 + s*100 + ff`. `frames` is the
+frame number for external timecode (0..24 at EBU-25) and hundredths of a second for a cue stack's internal timecode,
+which runs at 100 frames per second from 0 when the stack is activated. `text` is as MagicQ shows it, `00/01/02.03`;
+negative times get a leading `-` and every part is negative. `main` is the timecode the Status Display shows;
+`simulator` is true while the Timecode Simulator runs (Setup, soft button Y). `playbacks` lists the active playbacks
+whose cue stack is not set to External timecode (Cue Stack, View Options, Timecode), with the time the Cue Stack
+window shows; `stopped` means the stack's timecode is paused.
+The events send the same objects, one per change. The main timecode is checked every 10 ms, so a running source
+gives one event per frame; a playback's internal timecode changes about every 30 ms while it runs. Subscribe to
+`playback.timecode:<n>` to get only playback n's.
+
+### Controlling a playback's internal timecode
+| method | params | what |
+|---|---|---|
+| `playback.timecode.play` | `playback` | start / resume the internal timecode (macro `I1001`, GO on a paused timecode stack) |
+| `playback.timecode.pause` | `playback` | pause it where it is (macro `I1000`) |
+| `playback.timecode.set` | `playback`, `value` or `text` | jump to a time, like typing it and pressing soft button X in the Cue Stack window: the stack follows to the matching cue, and a paused timecode stays paused |
+
+`value` is hundredths as the events report it; `text` is `"00/01/30.00"`, `"00:01:30.00"`, or a shorter form counted
+from the right (`"90"`, `"1:30.5"`), with an optional leading `-`. Playbacks 1..10 only, active, with a cue stack not
+set to External timecode (error 10/13, or -32602 with `playback is not active` / `cue stack is set to External
+timecode`). Play/pause on a timecode that is already playing/paused does nothing and succeeds. To restart from 0, set
+`value: 0` (then `play` if it was paused). Needs the `playback.control` permission; same rate limit as `playback.go`.
 
 ### Event `playback.released`
 `{"event":"playback.released","data":{"playback":1}}`

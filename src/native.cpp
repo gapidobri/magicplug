@@ -192,7 +192,29 @@ Binding g_execFlashDown{"exec_flash_on", 0x10069a614,
     "c8aa00f008811791085960f8280200b4f657bda9f44f01a9fd7b02a9fd830091091940790a1d4079497d091b3f00096bc200005408b940f9145961f8540500b4"};
 Binding g_execWindowPress{"exec_window_press", 0x10053d8e8, "880801f008a1049109d1208b280140f9280100b40a0540b9ea000034290540f9"};
 
-Binding *const kBindings[] = {&g_remoteExecLocal, &g_clearProgrammer, &g_resetProgCache, &g_selectHead,
+// uint pb_timecode(uint pb)   (0-based; the time the Cue Stack window shows: internal timecode for an active
+// stack set to Internal, external timecode minus the stack's offset for one set to External)
+Binding g_pbTimecode{"pb_timecode", 0x1006f4ca4,
+    "f44fbea9fd7b01a9fd4300911f24037128060054539900f073c23591685a60f8"
+    "a80500b4094d423909062837299900b029112b9129596078e9040034c9e600d0"};
+
+// void pb_timecode_set(uint pb, uint tc)   (Cue Stack window: type a time, press soft button X)
+// Internal: sets the stack's clock (and its paused value), then lets the stack follow the new time.
+Binding g_pbTimecodeSet{"pb_timecode_set", 0x1006f4a34,
+    "f44fbea9fd7b01a9fd4300911f240371c8080054489900f008c13591135960f8"
+    "530800b4684e423928062837615a02b9e8a900f00891049108014039c8000036"};
+
+// int pb_timecode_play(uint pb)   (macro I1001; GO on a paused timecode stack) -> 1 if it was paused
+Binding g_pbTimecodePlay{"pb_timecode_play", 0x1006f4e2c,
+    "1f2403716900005400008052c0035fd6f44fbea9fd7b01a9fd430091489900f0"
+    "08c13591135960f8b30800b4684e423928062837682a42b92808603608791312"};
+
+// int pb_timecode_pause(uint pb)  (macro I1000; PAUSE on a running timecode stack) -> 1 if it was running
+Binding g_pbTimecodePause{"pb_timecode_pause", 0x1006f4f78,
+    "1f2403716900005400008052c0035fd6f657bda9f44f01a9fd7b02a9fd830091"
+    "549900f094c23591935a60f8730500b4684e4239a804283768a64839e8042037"};
+
+Binding *const kBindings[] = {&g_pbTimecode, &g_pbTimecodeSet, &g_pbTimecodePlay, &g_pbTimecodePause, &g_remoteExecLocal, &g_clearProgrammer, &g_resetProgCache, &g_selectHead,
                               &g_deselectHead, &g_deselectAll, &g_selectGroup, &g_markWindowsDirty,
                               &g_timingInit, &g_setAttr, &g_pbActivate, &g_pbGo, &g_pbRelease,
                               &g_pbSetLevel, &g_pbFaderFeedback, &g_pbGoToCue, &g_panelSetFader, &g_panelFaderInput,
@@ -952,6 +974,82 @@ bool stackRevisions(StackRev out[kPlaybacks])
     return true;
 }
 
+// ---- timecode ----------------------------------------------------------------
+namespace {
+constexpr uint64_t kMainTimecode = 0x1023cedc8; // u32, written atomically by MagicQ's timecode thread
+constexpr uint64_t kTimecodeFlags = 0x1023cedd0; // bit 2: Timecode Simulator on (Status Display "SIMTC")
+}
+
+bool mainTimecode(Timecode *out)
+{
+    *out = Timecode{};
+    if (!init() || !g_selectHead.fn) return false; // only on the verified build
+    uint32_t v = 0, flags = 0;
+    if (!rd(kMainTimecode + uint64_t(g_slide), &v) || !rd(kTimecodeFlags + uint64_t(g_slide), &flags)) return false;
+    out->value = int32_t(v);
+    out->simulator = flags & 4;
+    return true;
+}
+
+QList<PlaybackTimecode> playbackTimecodes(bool *ok)
+{
+    if (ok) *ok = false;
+    if (!init() || !g_pbTimecode.fn || !onGuiThread("playbackTimecodes")) return {}; // quiet: polled every 10 ms
+    uint64_t stacks[kPlaybacks];
+    int16_t active[kPlaybacks];
+    const uint64_t s = uint64_t(g_slide);
+    if (!safeRead(kPbStacks + s, stacks, sizeof stacks) || !safeRead(kPbActive + s, active, sizeof active)) return {};
+    QList<PlaybackTimecode> out;
+    for (int pb = 0; pb < kPlaybacks; ++pb) {
+        uint8_t f93 = 0, f229 = 0;
+        if (!stacks[pb] || !active[pb] || !rd(stacks[pb] + 0x93, &f93) || !rd(stacks[pb] + 0x229, &f229))
+            continue;
+        // Every active stack runs its internal timecode from 0 when activated, unless its "External timecode"
+        // option is on (+0x93 bit 5). +0x229 bit 4: the internal timecode is stopped.
+        if (f93 & 0x20) continue;
+        out << PlaybackTimecode{pb + 1, int32_t(fn<uint32_t (*)(uint32_t)>(g_pbTimecode)(uint32_t(pb))), bool(f229 & 0x10)};
+    }
+    if (ok) *ok = true;
+    return out;
+}
+
+namespace {
+// Shared checks for internal timecode control: controllable, active, has a stack on internal timecode.
+PbResult timecodeCheck(int pb1, const Binding &b, const char *what, int *pb)
+{
+    if (auto r = pbCheck(pb1, {&b}, what, pb); r != PbResult::Ok) return r;
+    uint8_t locked = 0;
+    if (rd(kConsoleLocked + uint64_t(g_slide), &locked) && locked) return PbResult::Locked;
+    const uint64_t stack = stackOf(*pb);
+    if (!stack) return PbResult::NoStack;
+    if (!pbShort(kPbActive, *pb)) return PbResult::NotActive;
+    uint8_t f93 = 0;
+    if (!rd(stack + 0x93, &f93)) return PbResult::Unavailable;
+    if (f93 & 0x20) return PbResult::ExternalTimecode; // these functions would drive the simulator instead
+    return PbResult::Ok;
+}
+}
+
+PbResult playbackTimecodeControl(int pb1, TimecodeAction action)
+{
+    const Binding &b = action == TimecodeAction::Play ? g_pbTimecodePlay : g_pbTimecodePause;
+    int pb;
+    if (auto r = timecodeCheck(pb1, b, "playbackTimecodeControl", &pb); r != PbResult::Ok) return r;
+    // Returns 0 when it was already playing / paused: nothing to do, still fine for the caller.
+    fn<int (*)(uint32_t)>(b)(uint32_t(pb));
+    log(QStringLiteral("playback %1 timecode %2").arg(pb1).arg(action == TimecodeAction::Play ? QStringLiteral("play") : QStringLiteral("pause")));
+    return PbResult::Ok;
+}
+
+PbResult playbackTimecodeSet(int pb1, int value)
+{
+    int pb;
+    if (auto r = timecodeCheck(pb1, g_pbTimecodeSet, "playbackTimecodeSet", &pb); r != PbResult::Ok) return r;
+    fn<void (*)(uint32_t, uint32_t)>(g_pbTimecodeSet)(uint32_t(pb), uint32_t(value));
+    log(QStringLiteral("playback %1 timecode set to %2").arg(pb1).arg(value));
+    return PbResult::Ok;
+}
+
 namespace {
 constexpr uint64_t kExecGrids = 0x101bf55e0; // ExecGrid *[101]
 constexpr int kExecWindow = 0x1b;
@@ -1215,6 +1313,10 @@ int faderPosition(int) { return -1; }
 bool readPlaybackFrame(PlaybackFrame *f) { f->ok = false; return false; }
 bool cueRevisions(QHash<int, uint32_t> *rev) { rev->clear(); return false; }
 bool stackRevisions(StackRev *) { return false; }
+bool mainTimecode(Timecode *out) { *out = Timecode{}; return false; }
+QList<PlaybackTimecode> playbackTimecodes(bool *ok) { if (ok) *ok = false; return {}; }
+PbResult playbackTimecodeControl(int, TimecodeAction) { return PbResult::Unavailable; }
+PbResult playbackTimecodeSet(int, int) { return PbResult::Unavailable; }
 CueInfo cueInfo(int, int) { return {}; }
 QByteArray debugRead(uint64_t, bool, qint64, int, QString *err) { *err = QStringLiteral("unsupported"); return {}; }
 QList<HeadInfo> heads() { return {}; }

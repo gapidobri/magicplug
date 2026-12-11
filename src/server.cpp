@@ -18,6 +18,7 @@
 #include <QSet>
 #include <QTimer>
 #include <QRegularExpression>
+#include <cmath>
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <sys/socket.h>
@@ -30,6 +31,7 @@ void pollSelection();
 void pollPlaybacks();
 void pollChanges();
 void pollExec();
+void pollTimecode();
 QJsonObject cueJson(int pb, int index);
 
 constexpr int kApiVersion = 1;
@@ -47,7 +49,10 @@ enum ErrCode {
 // Events plugins can subscribe to (menu.triggered is always delivered to the item's owner).
 const char *const kEventNames[] = {"cue.go", "playback.released", "playback.level", "stack.changed", "cues.changed",
                                    "programmer.changed", "selection.changed", "exec.changed", "window.front", "menu.triggered",
-                                   "settings.changed", "plugins.changed"};
+                                   "settings.changed", "plugins.changed", "timecode", "playback.timecode"};
+
+// Events about one playback; "<event>:<n>" subscribes to playback n only (e.g. "playback.timecode:1").
+const char *const kPlaybackEvents[] = {"cue.go", "playback.released", "playback.level", "stack.changed", "playback.timecode"};
 
 // Permission a plugin needs for a method (manifest "permissions"). Methods not listed only read
 // or concern the caller itself and are open to every plugin. Outside tools run by the user
@@ -59,7 +64,8 @@ const QHash<QString, QString> &methodPermissions()
         auto add = [&m](const char *perm, std::initializer_list<const char *> methods) {
             for (const char *x : methods) m.insert(QLatin1String(x), QLatin1String(perm));
         };
-        add("playback.control", {"playback.go", "playback.release", "playback.level", "playback.jump", "fader.move"});
+        add("playback.control", {"playback.go", "playback.release", "playback.level", "playback.jump", "fader.move",
+                                  "playback.timecode.play", "playback.timecode.pause", "playback.timecode.set"});
         add("exec.control", {"exec.press", "exec.activate", "exec.release"});
         add("programmer", {"programmer.clear", "programmer.intensity", "programmer.attribute", "selection.add",
                            "selection.remove", "selection.clear", "selection.group"});
@@ -106,6 +112,87 @@ QJsonObject execGridJson(const native::ExecGrid &g)
 
 // MagicQ playback level 0..256 -> whole percent, as playback.get reports it.
 int levelPercent(int raw) { return qRound(qBound(0, raw, 256) * 100.0 / 256.0); }
+
+// MagicQ timecode (hundredths: h*360000 + m*6000 + s*100 + ff) as JSON, text as MagicQ shows it.
+QJsonObject timecodeFields(int value)
+{
+    const int v = value < 0 ? -value : value;
+    const int h = v / 360000, m = v % 360000 / 6000, sec = v % 6000 / 100, f = v % 100;
+    const QString text = QStringLiteral("%1%2/%3/%4.%5").arg(value < 0 ? QStringLiteral("-") : QString())
+                             .arg(h, 2, 10, QLatin1Char('0')).arg(m, 2, 10, QLatin1Char('0'))
+                             .arg(sec, 2, 10, QLatin1Char('0')).arg(f, 2, 10, QLatin1Char('0'));
+    const int sign = value < 0 ? -1 : 1;
+    return QJsonObject{{QStringLiteral("value"), value}, {QStringLiteral("text"), text},
+                       {QStringLiteral("hours"), sign * h}, {QStringLiteral("minutes"), sign * m},
+                       {QStringLiteral("seconds"), sign * sec}, {QStringLiteral("frames"), sign * f}};
+}
+// Timecode from params: "value" (MagicQ hundredths) or "text" ("[-]hh/mm/ss.ff", ':' also accepted;
+// shorter forms count from the right: "ss.ff", "mm/ss.ff", "ss").
+bool parseTimecode(const QJsonObject &p, int *out)
+{
+    const QJsonValue v = p.value(QStringLiteral("value"));
+    if (v.isDouble()) {
+        const double d = v.toDouble();
+        if (d != std::floor(d) || std::abs(d) > 99 * 360000.0) return false;
+        *out = int(d);
+        return true;
+    }
+    QString t = p.value(QStringLiteral("text")).toString().trimmed();
+    if (t.isEmpty()) return false;
+    const bool neg = t.startsWith(QLatin1Char('-'));
+    if (neg) t.remove(0, 1);
+    int frames = 0;
+    if (const qsizetype dot = t.indexOf(QLatin1Char('.')); dot >= 0) {
+        const QString f = t.mid(dot + 1);
+        bool ok = false;
+        frames = f.toInt(&ok);
+        if (!ok || f.size() > 2 || frames > 99) return false;
+        if (f.size() == 1) frames *= 10; // "1.5" = 1.50
+        t.truncate(dot);
+    }
+    const QStringList parts = t.split(QRegularExpression(QStringLiteral("[/:]")));
+    if (parts.size() > 3) return false;
+    static const int unit[] = {100, 6000, 360000};
+    long long value = frames;
+    for (qsizetype i = 0; i < parts.size(); ++i) {
+        bool ok = false;
+        const int n = parts[parts.size() - 1 - i].toInt(&ok);
+        if (!ok || n < 0 || (i < 2 && parts.size() > i + 1 && n > 59)) return false;
+        value += (long long)n * unit[i];
+    }
+    if (value > 99LL * 360000) return false;
+    *out = int(neg ? -value : value);
+    return true;
+}
+
+QJsonObject timecodeJson(const native::Timecode &t)
+{
+    QJsonObject o = timecodeFields(t.value);
+    o.insert(QStringLiteral("simulator"), t.simulator);
+    return o;
+}
+QJsonObject playbackTimecodeJson(const native::PlaybackTimecode &t)
+{
+    QJsonObject o = timecodeFields(t.value);
+    o.insert(QStringLiteral("playback"), t.playback);
+    o.insert(QStringLiteral("stopped"), t.stopped);
+    return o;
+}
+
+// A name subscribe accepts: a known event, or a per-playback event scoped to one playback ("cue.go:3").
+bool validEvent(const QString &name)
+{
+    for (const char *e : kEventNames)
+        if (name == QLatin1String(e)) return true;
+    const qsizetype colon = name.indexOf(QLatin1Char(':'));
+    if (colon < 0) return false;
+    bool ok = false;
+    const int pb = name.mid(colon + 1).toInt(&ok);
+    if (!ok || pb < 1 || pb > native::kPlaybacks) return false;
+    for (const char *e : kPlaybackEvents)
+        if (QStringView(name).left(colon) == QLatin1String(e)) return true;
+    return false;
+}
 
 QJsonArray eventNames()
 {
@@ -312,6 +399,7 @@ QString pbError(native::PbResult r)
     case native::PbResult::BadCue: return QStringLiteral("no such cue in this stack");
     case native::PbResult::Locked: return QStringLiteral("console is locked");
     case native::PbResult::Refused: return QStringLiteral("MagicQ did not record");
+    case native::PbResult::ExternalTimecode: return QStringLiteral("cue stack is set to External timecode");
     default: return native::status();
     }
 }
@@ -389,8 +477,8 @@ void dispatch(Client *c, const QByteArray &line)
                                                    QStringLiteral("programmer.intensity"), QStringLiteral("programmer.attribute"),
                                                    QStringLiteral("selection.add"), QStringLiteral("selection.remove"),
                                                    QStringLiteral("selection.clear"), QStringLiteral("selection.group"),
-                                                   QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"), QStringLiteral("programmer.get"), QStringLiteral("playback.get"), QStringLiteral("playback.go"), QStringLiteral("playback.release"),
-                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("cue.record"), QStringLiteral("cue.update"), QStringLiteral("cue.set"), QStringLiteral("cue.get"), QStringLiteral("cue.create"), QStringLiteral("stack.add"), QStringLiteral("stack.remove"), QStringLiteral("cue.delete"), QStringLiteral("exec.get"), QStringLiteral("exec.press"), QStringLiteral("exec.activate"), QStringLiteral("exec.release"), QStringLiteral("plugins.list"),
+                                                   QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"), QStringLiteral("programmer.get"), QStringLiteral("playback.get"), QStringLiteral("timecode.get"), QStringLiteral("playback.go"), QStringLiteral("playback.release"),
+                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("playback.timecode.play"), QStringLiteral("playback.timecode.pause"), QStringLiteral("playback.timecode.set"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("cue.record"), QStringLiteral("cue.update"), QStringLiteral("cue.set"), QStringLiteral("cue.get"), QStringLiteral("cue.create"), QStringLiteral("stack.add"), QStringLiteral("stack.remove"), QStringLiteral("cue.delete"), QStringLiteral("exec.get"), QStringLiteral("exec.press"), QStringLiteral("exec.activate"), QStringLiteral("exec.release"), QStringLiteral("plugins.list"),
                                                    QStringLiteral("plugins.start"), QStringLiteral("plugins.stop"), QStringLiteral("plugins.restart"), QStringLiteral("plugins.reload"),
                                                    QStringLiteral("plugins.enable"), QStringLiteral("plugins.disable"), QStringLiteral("plugins.stopAll"), QStringLiteral("plugins.refresh"),
                                                    QStringLiteral("settings.get"), QStringLiteral("settings.set"),
@@ -752,6 +840,16 @@ void dispatch(Client *c, const QByteArray &line)
             r = method == QLatin1String("playback.go")        ? native::playbackGo(pb)
                 : method == QLatin1String("playback.release") ? native::playbackRelease(pb)
                                                               : native::playbackJump(pb, index);
+        } else if (method == QLatin1String("playback.timecode.play") || method == QLatin1String("playback.timecode.pause")) {
+            if (!takeToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many actions per second"));
+            r = native::playbackTimecodeControl(pb, method.endsWith(QLatin1String("play")) ? native::TimecodeAction::Play
+                                                                                           : native::TimecodeAction::Pause);
+        } else if (method == QLatin1String("playback.timecode.set")) {
+            int value = 0;
+            if (!parseTimecode(p, &value))
+                return fail(c, id, InvalidParams, QStringLiteral("need value (hundredths, as events report it) or text (\"hh/mm/ss.ff\" or \"hh:mm:ss.ff\")"));
+            if (!takeToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many actions per second"));
+            r = native::playbackTimecodeSet(pb, value);
         } else {
             return fail(c, id, MethodNotFound, QStringLiteral("unknown method"));
         }
@@ -760,6 +858,15 @@ void dispatch(Client *c, const QByteArray &line)
                          : r == native::PbResult::NotAllowed ? NotPermitted : InvalidParams, pbError(r));
     }
 
+    if (method == QLatin1String("timecode.get")) {
+        native::Timecode tc;
+        bool ok = false;
+        const QList<native::PlaybackTimecode> pbs = native::playbackTimecodes(&ok);
+        if (!native::mainTimecode(&tc) || !ok) return fail(c, id, Unavailable, native::status());
+        QJsonArray list;
+        for (const native::PlaybackTimecode &t : pbs) list << playbackTimecodeJson(t);
+        return reply(c, id, QJsonObject{{QStringLiteral("main"), timecodeJson(tc)}, {QStringLiteral("playbacks"), list}});
+    }
     if (method == QLatin1String("playback.get")) {
         native::PlaybackFrame f;
         if (!native::readPlaybackFrame(&f)) return fail(c, id, Unavailable, native::status());
@@ -842,10 +949,9 @@ void dispatch(Client *c, const QByteArray &line)
 
     if (method == QLatin1String("subscribe") || method == QLatin1String("unsubscribe")) {
         const bool add = method == QLatin1String("subscribe");
-        const QJsonArray known = eventNames();
         QStringList unknown;
         for (const QJsonValue &e : p.value(QStringLiteral("events")).toArray())
-            if (!known.contains(e)) unknown << e.toString();
+            if (!validEvent(e.toString())) unknown << e.toString();
         if (add && !unknown.isEmpty())
             return fail(c, id, InvalidParams, QStringLiteral("unknown events: %1 (see hello.events)").arg(unknown.join(QStringLiteral(", "))));
         for (const QJsonValue &e : p.value(QStringLiteral("events")).toArray())
@@ -964,6 +1070,7 @@ void start()
     auto pbPoll = new QTimer(g_server);
     pbPoll->setTimerType(Qt::PreciseTimer);
     QObject::connect(pbPoll, &QTimer::timeout, g_server, pollPlaybacks);
+    QObject::connect(pbPoll, &QTimer::timeout, g_server, pollTimecode);
     pbPoll->start(10);
 }
 
@@ -984,7 +1091,9 @@ bool anySubscribed(std::initializer_list<const char *> events)
 {
     for (Client *c : std::as_const(g_clients))
         for (const char *e : events)
-            if (c->subs.contains(QLatin1String(e))) return true;
+            for (const QString &s : std::as_const(c->subs))
+                if (s.startsWith(QLatin1String(e)) && (s.size() == qsizetype(strlen(e)) || s.at(qsizetype(strlen(e))) == QLatin1Char(':')))
+                    return true;
     return false;
 }
 
@@ -1013,6 +1122,40 @@ void pollPlaybacks()
 }
 
 namespace {
+// Every 10 ms while subscribed (internal timecode runs at 100 frames per second): one event per change.
+void pollTimecode()
+{
+    static native::Timecode lastMain;
+    static bool haveMain = false;
+    if (anySubscribed({"timecode"})) {
+        native::Timecode t;
+        if (native::mainTimecode(&t)) {
+            if (haveMain && (t.value != lastMain.value || t.simulator != lastMain.simulator))
+                emitEvent(QStringLiteral("timecode"), timecodeJson(t));
+            lastMain = t;
+            haveMain = true;
+        }
+    } else {
+        haveMain = false;
+    }
+
+    static QHash<int, native::PlaybackTimecode> lastPb;
+    static bool havePb = false;
+    if (!anySubscribed({"playback.timecode"})) { havePb = false; return; }
+    bool ok = false;
+    const QList<native::PlaybackTimecode> now = native::playbackTimecodes(&ok);
+    if (!ok) return;
+    QHash<int, native::PlaybackTimecode> cur;
+    for (const native::PlaybackTimecode &t : now) {
+        cur.insert(t.playback, t);
+        const auto it = lastPb.constFind(t.playback);
+        if (havePb && (it == lastPb.constEnd() || it->value != t.value || it->stopped != t.stopped))
+            emitEvent(QStringLiteral("playback.timecode"), playbackTimecodeJson(t));
+    }
+    lastPb = cur;
+    havePb = true;
+}
+
 // Polls the selection (cheap linked-list walk) while anyone is subscribed to selection.changed.
 void pollSelection()
 {
@@ -1158,8 +1301,10 @@ void emitEventTo(const QString &plugin, const QString &name, const QJsonObject &
 void emitEvent(const QString &name, const QJsonObject &data)
 {
     const QJsonObject msg{{QStringLiteral("event"), name}, {QStringLiteral("data"), data}};
+    const QJsonValue pb = data.value(QStringLiteral("playback"));
+    const QString scoped = pb.isDouble() ? name + QLatin1Char(':') + QString::number(pb.toInt()) : QString();
     for (Client *c : std::as_const(g_clients))
-        if (!c->plugin.isEmpty() && c->subs.contains(name)) send(c, msg);
+        if (!c->plugin.isEmpty() && (c->subs.contains(name) || (!scoped.isEmpty() && c->subs.contains(scoped)))) send(c, msg);
 }
 
 } // namespace magicplug::server
