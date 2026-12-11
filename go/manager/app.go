@@ -16,7 +16,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
-	"magicplug/magicplug"
+	"github.com/gapidobri/magicplug/go/magicplug"
 )
 
 const callTimeout = 3 * time.Second
@@ -26,14 +26,15 @@ type App struct {
 	ctx context.Context
 	p   paths
 
-	mu       sync.Mutex
-	conn     *magicplug.Client // live connection to magicplug inside MagicQ, nil when not running
-	safe     bool
-	cfg      managerConfig
-	status   string // last status fingerprint, to emit "status" only on change
-	stop     chan struct{}
-	headless bool          // tests: no window, no Wails runtime
-	launch   LaunchRequest // from the command line, until the UI takes it
+	mu            sync.Mutex
+	conn          *magicplug.Client // live connection to magicplug inside MagicQ, nil when not running
+	safe          bool
+	cfg           managerConfig
+	status        string // last status fingerprint, to emit "status" only on change
+	stop          chan struct{}
+	headless      bool          // tests: no window, no Wails runtime
+	launch        LaunchRequest // from the command line, until the UI takes it
+	managerUpdate ManagerUpdate
 }
 
 func (a *App) emit(name string, data ...any) {
@@ -93,9 +94,12 @@ func (a *App) startup(ctx context.Context) {
 }
 
 func (a *App) startBackground() {
-	go func() { // check plugin updates once at start
+	go func() { // check plugin and Manager updates once at start
 		time.Sleep(3 * time.Second)
 		_, _ = a.CheckUpdates()
+		if version != "dev" {
+			_, _ = a.CheckManagerUpdate()
+		}
 	}()
 	// Leftover downloads from a previous run.
 	if ds, _ := filepath.Glob(filepath.Join(a.p.plugins, ".staging-*")); len(ds) > 0 {

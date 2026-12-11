@@ -1,10 +1,10 @@
-module magicplug/manager
+module github.com/gapidobri/magicplug/go/manager
 
 go 1.22.0
 
 require (
+	github.com/gapidobri/magicplug/go v0.0.0
 	github.com/wailsapp/wails/v2 v2.10.1
-	magicplug v0.0.0
 )
 
 require (
@@ -36,4 +36,4 @@ require (
 	golang.org/x/text v0.22.0 // indirect
 )
 
-replace magicplug => ../
+replace github.com/gapidobri/magicplug/go => ../

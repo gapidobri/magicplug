@@ -1,0 +1,34 @@
+# Push a tag like v0.1.0 (matching "version" in manifest.json) to publish a release the
+# MagicQ Plugin Manager can install: <id>-<version>-darwin-universal.zip + SHA256SUMS.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: check version
+        run: |
+          VER=$(jq -r '.version' manifest.json)
+          [ "v$VER" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME does not match manifest version $VER"; exit 1; }
+      - name: package
+        run: |
+          ID=$(jq -r '.id' manifest.json); VER=$(jq -r '.version' manifest.json); EXE=$(jq -r '.exec' manifest.json)
+          mkdir -p pkg/$ID dist
+          GOARCH=arm64 CGO_ENABLED=1 go build -trimpath -o arm64 .
+          GOARCH=amd64 CGO_ENABLED=1 go build -trimpath -o amd64 .
+          lipo -create -output pkg/$ID/$EXE arm64 amd64
+          cp manifest.json pkg/$ID/
+          (cd pkg && zip -qr ../dist/$ID-$VER-darwin-universal.zip $ID)
+          (cd dist && shasum -a 256 *.zip > SHA256SUMS)
+      - name: release
+        run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

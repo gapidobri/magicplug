@@ -13,7 +13,7 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
-	"magicplug/coremidi"
+	"github.com/gapidobri/magicplug/go/coremidi"
 )
 
 // SettingsView is a plugin's settings schema (manifest) with the current values.

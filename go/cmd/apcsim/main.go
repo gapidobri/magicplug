@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"magicplug/coremidi"
+	"github.com/gapidobri/magicplug/go/coremidi"
 )
 
 var (

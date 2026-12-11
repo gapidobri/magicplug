@@ -44,7 +44,7 @@ import (
 	"strconv"
 	"strings"
 
-	"magicplug/magicplug"
+	"github.com/gapidobri/magicplug/go/magicplug"
 )
 
 func num(args []string, i int, def float64) float64 {

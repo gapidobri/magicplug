@@ -23,7 +23,7 @@ import (
 	"sync"
 	"time"
 
-	"magicplug/magicplug"
+	"github.com/gapidobri/magicplug/go/magicplug"
 )
 
 var (

@@ -1,0 +1,15 @@
+{
+  "id": "myplugin",
+  "name": "My Plugin",
+  "version": "0.1.0",
+  "author": "your name",
+  "description": "What it does, in one line",
+  "exec": "myplugin",
+  "api": 1,
+  "magicq": "1.9.9.1",
+  "permissions": ["ui"],
+  "settings": [
+    {"key": "greeting", "type": "text", "label": "Greeting", "help": "Logged when the menu item is chosen", "default": "Hello from MagicQ"},
+    {"key": "playback", "type": "playback", "label": "Playback to watch", "default": 1}
+  ]
+}

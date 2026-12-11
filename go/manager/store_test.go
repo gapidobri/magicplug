@@ -294,3 +294,17 @@ func TestSettingsOffline(t *testing.T) {
 		t.Fatalf("invalid stored value used: %v", v.Values)
 	}
 }
+
+func TestVersionCompare(t *testing.T) {
+	for _, c := range []struct {
+		latest, current string
+		newer           bool
+	}{
+		{"v0.2.0", "0.1.0", true}, {"v0.1.0", "0.1.0", false}, {"v0.1.10", "0.1.9", true}, {"v1.0", "0.9.9", true},
+		{"v0.1.0", "0.2.0", false}, {"v0.2.0-beta", "0.1.0", true}, {"v0.2.0", "dev", false}, {"latest", "0.1.0", false},
+	} {
+		if got := newerVersion(c.latest, c.current); got != c.newer {
+			t.Errorf("%s vs %s: %v", c.latest, c.current, got)
+		}
+	}
+}

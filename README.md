@@ -4,6 +4,19 @@
 
 Plugin loader for ChamSys MagicQ on macOS. Works at the Qt level: no binary patching.
 
+## Install (users)
+1. Download `MagicQ-Plugin-Manager-<version>.dmg` from [Releases](https://github.com/gapidobri/magicplug/releases)
+   and drag the app to Applications.
+2. Open it and press **Install** on the Setup page. MagicQ itself is not modified.
+3. Open MagicQ from the Manager (or with "MagicQ (magicplug)" in Applications). Add plugins with
+   **Install from GitHub…**. Hold Shift while MagicQ opens to start without plugins.
+
+## Writing plugins
+Start from [`templates/go-plugin`](templates/go-plugin): a working plugin with settings, a menu item, an event and
+a release workflow. Client: `go get github.com/gapidobri/magicplug/go@latest`, package
+`github.com/gapidobri/magicplug/go/magicplug`. Manifest and permissions: [docs/PLUGINS.md](docs/PLUGINS.md); API:
+[docs/PROTOCOL.md](docs/PROTOCOL.md). Plugins in other languages just speak JSON lines over the socket.
+
 Target: MagicQ 1.9.9.1, Qt 6.11.1 (bundled as `Contents/Frameworks/libQt6*.6.11.1.dylib`), universal arm64/x86_64.
 
 ## How it loads
@@ -47,5 +60,5 @@ Manifest, settings, permissions and lifecycle: `docs/PLUGINS.md`. The planned Ma
   Settings…, open log; reload, open folder), Stop All Plugins, Open Plugin Manager…, About. Developer tools
   (remote command, screenshot, object dump, open windows) only with `MAGICPLUG_DEBUG=1`.
 - Hold Shift while MagicQ opens to start without plugins.
-- Go: client package `go/magicplug`, examples in `go/plugins/`. Build + install all: `tools/install-go-plugins.sh`.
+- Go: client package `go/magicplug` (`github.com/gapidobri/magicplug/go/magicplug`), examples in `go/plugins/`. Build + install all: `tools/install-go-plugins.sh`.
 - `mqctl plugins`, `mqctl settings <id> [key=value]`, `mqctl plugin enable|disable|restart <id>`, `mqctl stopall`.

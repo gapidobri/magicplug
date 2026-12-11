@@ -17,7 +17,7 @@ import (
 // can't find, so the user may still install.
 var supportedMagicQ = []string{"1.9.9.1"}
 
-// version is set at build time (tools/build-manager.sh).
+// version is set at build time (tools/build-manager.sh: -X main.version=<x.y.z>).
 var version = "dev"
 
 const launcherName = "MagicQ (magicplug).app"

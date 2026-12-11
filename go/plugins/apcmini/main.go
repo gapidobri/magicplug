@@ -24,8 +24,8 @@ import (
 
 	"encoding/json"
 
-	"magicplug/coremidi"
-	"magicplug/magicplug"
+	"github.com/gapidobri/magicplug/go/coremidi"
+	"github.com/gapidobri/magicplug/go/magicplug"
 )
 
 // Settings come from the Manager (manifest.json "settings"); the flags override them when testing

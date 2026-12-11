@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"log"
 
-	"magicplug/magicplug"
+	"github.com/gapidobri/magicplug/go/magicplug"
 )
 
 func main() {

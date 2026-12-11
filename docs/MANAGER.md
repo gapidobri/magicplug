@@ -133,11 +133,22 @@ plugins. Rollback swaps `<id>` and `<id>.prev`. `state.json` records repo, tag, 
 whether it was verified. `MAGICPLUG_GITHUB_API` points the Manager at another API (tests); `GITHUB_TOKEN` raises
 GitHub's rate limit.
 
+## Releasing the Manager
+`tools/release-manager.sh [version]`: build (universal, core inside), sign with the Developer ID (hardened runtime,
+timestamp), DMG, notarise (`notarytool`, keychain profile `magicplug`), staple, Gatekeeper check, `build/SHA256SUMS`.
+It prints the `gh release create` command; the release needs the DMG and SHA256SUMS.
+
+Self-update: the Manager checks `gapidobri/magicplug`'s latest release at start (and on "Check for updates"). An
+update is installed only if the DMG matches SHA256SUMS and the app inside is signed by team 5HDG977737 and accepted
+by Gatekeeper; it then replaces the running app and restarts. The core inside MagicQ is updated from the Overview
+("Update core"), since MagicQ only loads it at start.
+
+Go module: `github.com/gapidobri/magicplug/go` (tags `go/vX.Y.Z` version it; untagged, `@latest` takes the default
+branch).
+
 ## Open questions
-- Apple Developer ID for signing and notarising the Manager (otherwise Gatekeeper warns on first open).
-- The Go client (`go/magicplug`) has the module path `magicplug`, so other repositories can't import it yet. Publish
-  it under a real module path (e.g. `github.com/<owner>/magicplug/go`) before third-party Go plugins.
-- Updating the Manager itself: check magicplug's own GitHub releases and replace the app (Wails has no Sparkle).
+- Plugins from GitHub are not notarised; they run because the Manager downloads them without the quarantine flag.
+  If Apple tightens that, plugin releases need signing too.
 
 ## Milestones
 1. **Core** (done): manifest v2 (`id`, `permissions`, `settings`, `magicq`/`api` versions), permission enforcement,
@@ -147,4 +158,5 @@ GitHub's rate limit.
 3. **GitHub** (done; auto-update not yet): install from repo, checksum, updates (staged), rollback, remove.
 4. **Settings UI** (done) from the manifest; apcmini switched to settings.
 5. **In-MagicQ menu** (done) rework + "Open Manager".
-6. **Packaging**: universal build, signing/notarisation, DMG, Manager self-update, plugin template repo, dev mode.
+6. **Packaging** (done: signing/notarisation, DMG, self-update, Go module path, plugin template in `templates/go-plugin`;
+   open: template as its own GitHub repo, dev mode, Dock entry).

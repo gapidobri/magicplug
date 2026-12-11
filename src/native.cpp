@@ -1,5 +1,5 @@
 // Bindings to MagicQ internals. This is the ONLY place that knows addresses.
-// Findings and how they were derived: re/NOTES.md.
+// Findings and how they were derived: the maintainer's local notes (not published).
 //
 // Rule: only bind functions for actions a user can already perform in MagicQ's UI,
 // and never bypass MagicQ's feature/licence checks (feature_enabled).
@@ -394,7 +394,7 @@ bool setAttribute(int attr, int value, double fadeSec)
     return true;
 }
 // ---- reading show state -------------------------------------------------------------
-// Data layout (1.9.9.1 arm64, see re/NOTES.md "Head records"):
+// Data layout (1.9.9.1 arm64):
 //   0x101c30d48  heads: record array, 0xf8 bytes each, index 1..count
 //   0x1023cfcbc  count: capacity of that array
 //   0x101d318f0  map:   uint32[0x32002], Patch head number -> record index (0 = none)
@@ -484,7 +484,7 @@ QList<int> selectedHeads(bool *ok)
     return out;
 }
 
-// ---- playbacks / cue stacks (see re/NOTES.md "Playbacks") ----------------------------
+// ---- playbacks / cue stacks ----------------------------
 namespace {
 constexpr uint64_t kPbLevel = 0x101a19930, kPbActive = 0x101a19ac4, kPbCue = 0x101a19c58, kPbGo = 0x101a1a114,
                    kPbStacks = 0x101a1fd70;

@@ -106,7 +106,7 @@ check; permissions keep honest plugins in their lane, they are not a sandbox.
 `11` disabled by MagicQ · `12` rate limited · `13` not permitted
 
 ## Clients
-Go: `go/magicplug` (see `go/plugins/clearbutton`). Manual testing: `nc -U ~/Library/Application\ Support/magicplug/magicplug.sock`.
+Go: `github.com/gapidobri/magicplug/go/magicplug` (see `go/plugins/clearbutton`, `templates/go-plugin`). Manual testing: `nc -U ~/Library/Application\ Support/magicplug/magicplug.sock`.
 
 ### Event `selection.changed`
 `{"event":"selection.changed","data":{"heads":[101,103]}}`: sent when the selection changes, whether from

@@ -1,7 +1,7 @@
 build/
 .DS_Store
-# Decompiled MagicQ code (Ghidra output). Regenerate with re/ghidra.sh; never commit/distribute.
-re/*.c
+# Reverse-engineering notes, Ghidra scripts and decompiled MagicQ code: local only, never published.
+re/
 
 # Manager (Wails) build output and generated JS bindings
 go/manager/build/bin/

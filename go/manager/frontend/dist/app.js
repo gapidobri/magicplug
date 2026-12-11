@@ -4,6 +4,8 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 let status = null;
+let managerVersion = "";
+let managerUpdate = null; // {current, latest, newer, notes, url}
 let plugins = [];
 
 // Permissions that change MagicQ (highlighted); see docs/PROTOCOL.md → Permissions.
@@ -78,14 +80,30 @@ function renderStatus() {
   const alerts = [];
   if (s.magicq.found && !s.magicq.supported)
     alerts.push(`<div class="alert">MagicQ ${esc(s.magicq.version)} isn't a version this magicplug was built for (${esc(s.supportedMagicq.join(", "))}). Features whose MagicQ code changed switch themselves off; plugins may only partly work.</div>`);
+  if (managerUpdate?.newer)
+    alerts.push(`<div class="alert">Plugin Manager ${esc(managerUpdate.latest)} is available (you have ${esc(managerUpdate.current)}). <button id="btn-upd-mgr">Update and restart</button></div>`);
   if (s.coreInstalled && s.coreAvailable && !s.coreCurrent)
     alerts.push(`<div class="alert">The installed magicplug core differs from the one in this Manager. <button id="btn-upd-core">Update core</button></div>`);
   $("#facts").innerHTML = alerts.join("") + `
     <div class="fact"><div class="k">MagicQ</div><div class="v"><span class="dot ${s.magicq.found ? (s.magicq.supported ? "ok" : "warn") : "bad"}"></span>${s.magicq.found ? esc(s.magicq.version) : "not found"}</div><div class="s">${esc(s.magicq.app || "")}</div></div>
     <div class="fact"><div class="k">magicplug core</div><div class="v"><span class="dot ${s.coreInstalled ? (s.coreCurrent || !s.coreAvailable ? "ok" : "warn") : "bad"}"></span>${s.coreInstalled ? (s.coreCurrent ? "installed, up to date" : "installed") : "not installed"}</div><div class="s">${s.connected ? "loaded in MagicQ: " + esc(s.coreVersion) : "loads when MagicQ opens"}</div></div>
     <div class="fact"><div class="k">Launcher</div><div class="v"><span class="dot ${s.launcherOk ? "ok" : "bad"}"></span>${s.launcherOk ? "MagicQ (magicplug)" : "missing"}</div><div class="s">${esc(s.launcher)}</div></div>
+    <div class="fact"><div class="k">Plugin Manager</div><div class="v">${esc(managerVersion)}</div><div class="s">${managerUpdate && !managerUpdate.newer && managerUpdate.latest ? "up to date" : ""}</div><button id="btn-chk-mgr">Check for updates</button></div>
     <div class="fact"><div class="k">Plugins</div><div class="v">${plugins.length} installed${s.connected ? `, ${running} running` : ""}</div><div class="s">${plugins.filter((p) => !p.enabled).length} disabled</div></div>`;
   $("#btn-upd-core") && ($("#btn-upd-core").onclick = installNow);
+  $("#btn-chk-mgr").onclick = async () => {
+    try {
+      managerUpdate = await api().CheckManagerUpdate();
+      toast(managerUpdate.newer ? `Version ${managerUpdate.latest} is available` : managerUpdate.latest ? "The Plugin Manager is up to date" : "No release published yet");
+    } catch (e) { toast(String(e), true); }
+    renderStatus();
+  };
+  $("#btn-upd-mgr") && ($("#btn-upd-mgr").onclick = async () => {
+    if (!(await confirmDialog(`Update to ${managerUpdate.latest}?`, "Downloads the new version, checks its signature and restarts the Plugin Manager. MagicQ and its plugins keep running. Afterwards the Overview offers to update the core inside MagicQ.", "Update")))
+      return;
+    toast("Downloading and checking the update…");
+    run(() => api().InstallManagerUpdate());
+  });
 
   $("#side-status").innerHTML = `<span class="dot ${st.dot}"></span> ${st.title}`;
   renderSetup();
@@ -438,12 +456,14 @@ function renderSetup() {
 
 // ---- start ----
 async function init() {
+  managerVersion = await api().Version();
   status = await api().Status();
   await refreshPlugins();
   if (!status.installed) show("setup");
   window.runtime.EventsOn("status", (s) => { status = s; renderStatus(); renderPlugins(); });
   window.runtime.EventsOn("plugins", () => refreshPlugins());
   window.runtime.EventsOn("open", handleOpen);
+  window.runtime.EventsOn("manager-update", (u) => { managerUpdate = u; renderStatus(); });
   handleOpen(await api().TakeLaunchRequest());
 }
 
