@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Timeline · magicplug</title>
+<link rel="stylesheet" href="timeline.css">
+<link rel="icon" href="data:,">
+</head>
+<body>
+<header>
+  <div class="group">
+    <label>Playback
+      <select id="pb"></select>
+    </label>
+    <span id="stackinfo" class="dim"></span>
+  </div>
+  <div class="group transport">
+    <button id="tStart" title="To start (Home)">⏮</button>
+    <button id="tPlay" title="Play / pause (Space)">▶</button>
+    <button id="tGo" title="Go: activate the playback">Go</button>
+    <button id="tRelease" title="Release the playback">Release</button>
+    <div id="tc" class="tc">--:--:--.--</div>
+  </div>
+  <div class="group">
+    <button id="loopBtn" class="toggle" title="Loop between in and out (drag the range on the ruler)">Loop</button>
+    <button id="undo" title="Undo (⌘Z)">↶</button>
+    <button id="redo" title="Redo (⇧⌘Z)">↷</button>
+    <button id="zoomOut" title="Zoom out (−)">−</button>
+    <button id="zoomIn" title="Zoom in (+)">+</button>
+    <button id="zoomFit" title="Fit (F)">Fit</button>
+  </div>
+</header>
+
+<main>
+  <div id="timeline">
+    <div id="heads">
+      <div class="head ruler-head"></div>
+      <div class="head lane-head"><b>V1</b> Cues</div>
+    </div>
+    <div id="scroll">
+      <div id="content">
+        <div id="ruler"><div id="loop"><div class="h in"></div><div class="h out"></div></div></div>
+        <div id="lane"></div>
+        <div id="playhead"><div class="cap"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <aside>
+    <section id="inspector">
+      <h2>Inspector</h2>
+      <div id="insp-empty" class="dim">Select a cue on the timeline.</div>
+      <form id="insp" hidden>
+        <div class="title" id="i-title"></div>
+        <label>Time <input id="i-time" spellcheck="false"></label>
+        <label>Delay <input id="i-delay" type="number" min="0" max="1900" step="0.05"> s</label>
+        <label>Fade <input id="i-fade" type="number" min="0" max="1900" step="0.05"> s</label>
+        <div id="i-shared" class="warn" hidden></div>
+        <button type="button" id="i-remove">Remove from timeline</button>
+      </form>
+    </section>
+    <section>
+      <h2>Not on the timeline</h2>
+      <div id="offlist"></div>
+    </section>
+    <section class="help dim">
+      Drag a cue to move it · <b>⇧</b> drag ripples the later cues · drag the fade handle ◆ to set the fade ·
+      click or drag the ruler or playhead to move it (also while the playback is off: Play then starts there) · <b>⌥</b> disables snapping · <b>⌫</b> removes the selected cue from the timeline
+    </section>
+  </aside>
+</main>
+
+<div id="toast"></div>
+<script src="timeline.js"></script>
+</body>
+</html>

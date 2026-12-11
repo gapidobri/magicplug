@@ -1,0 +1,14 @@
+{
+  "id": "timeline",
+  "name": "Timeline",
+  "version": "0.1.0",
+  "author": "magicplug",
+  "description": "Edit a cue stack on internal timecode in a video-editor style timeline in your browser (magicplug → Open Timeline)",
+  "exec": "timeline",
+  "api": 1,
+  "magicq": "1.9.9.1",
+  "permissions": ["cue.edit", "playback.control", "ui", "network"],
+  "settings": [
+    {"key": "port", "type": "number", "label": "Web page port", "help": "Served on 127.0.0.1 only", "min": 1024, "max": 65535, "default": 8470}
+  ]
+}
