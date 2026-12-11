@@ -43,7 +43,7 @@ constexpr qint64 kHealthyRunMs = 60'000; // a run this long resets the backoff
 // Enforced by the server per method (server.cpp kMethodPermission); the rest are declared only.
 const QStringList kEnforced = {QStringLiteral("show.read"), QStringLiteral("playback.control"), QStringLiteral("exec.control"),
                                QStringLiteral("programmer"), QStringLiteral("cue.edit"), QStringLiteral("remote.command"),
-                               QStringLiteral("ui"), QStringLiteral("app")};
+                               QStringLiteral("ui"), QStringLiteral("app"), QStringLiteral("timecode")};
 const QStringList kDeclared = {QStringLiteral("midi"), QStringLiteral("audio"), QStringLiteral("network"), QStringLiteral("files")};
 
 struct Plugin {

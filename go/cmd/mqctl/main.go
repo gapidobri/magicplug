@@ -14,6 +14,10 @@
 //	mqctl tc               print the timecode (main + playbacks on internal timecode)
 //	mqctl tcplay 1 / tcpause 1   play / pause playback 1's internal timecode
 //	mqctl tcset 1 00:01:30.00    set playback 1's internal timecode
+//	mqctl tcsim on|off         Timecode Simulator on/off;  mqctl tcstart / tcstop   run / stop it
+//	mqctl tcmain 00:01:00      set the main timecode (simulator / free-running generation)
+//	mqctl tcgen off|on|pb 1|00:01:00   timecode generation (W0, W1, W2 from playback 1, Q<time>)
+//	mqctl stacktc 1 [offset=1:00] [loop=on|off] [in=10] [out=20]   playback 1's stack timecode options
 //	mqctl tcwatch [pb...]  print every timecode change live (only those playbacks if given)
 //	mqctl cues             print every cue Go / release live
 //	mqctl go 1             Go on playback 1 (1..10)
@@ -170,7 +174,7 @@ func main() {
 		var m magicplug.Timecode
 		var ps []magicplug.PlaybackTimecode
 		if m, ps, err = c.Timecodes(); err == nil {
-			fmt.Printf("main  %s  (value %d, simulator %v)\n", m.Text, m.Value, m.Simulator)
+			fmt.Printf("main  %s  (value %d, simulator %v, running %v, generate from PB %d)\n", m.Text, m.Value, m.Simulator, m.Running, m.GeneratePlayback)
 			for _, t := range ps {
 				fmt.Printf("PB%-3d %s  (value %d, stopped %v)\n", t.Playback, t.Text, t.Value, t.Stopped)
 			}
@@ -185,6 +189,53 @@ func main() {
 			break
 		}
 		err = c.PlaybackTimecodeSetText(int(num(a, 1, 0)), a[2])
+	case "tcsim":
+		err = c.TimecodeSimulator(len(a) > 1 && a[1] == "on")
+	case "tcstart":
+		err = c.TimecodePlay()
+	case "tcstop":
+		err = c.TimecodePause()
+	case "tcmain":
+		if len(a) < 2 {
+			err = fmt.Errorf("usage: mqctl tcmain <time>")
+			break
+		}
+		err = c.TimecodeSetText(a[1])
+	case "tcgen":
+		switch {
+		case len(a) < 2:
+			err = fmt.Errorf("usage: mqctl tcgen off|on|pb <n>|<time>")
+		case a[1] == "off" || a[1] == "on":
+			err = c.TimecodeGenerate(a[1] == "on")
+		case a[1] == "pb":
+			err = c.TimecodeGeneratePlayback(int(num(a, 2, 0)))
+		default:
+			err = c.Call("timecode.generate", map[string]any{"mode": "on", "text": a[1]}, nil)
+		}
+	case "stacktc":
+		pb := int(num(a, 1, 0))
+		p := map[string]any{"playback": pb}
+		for _, kv := range a[min(2, len(a)):] {
+			k, v, _ := strings.Cut(kv, "=")
+			switch k {
+			case "loop":
+				p["loop"] = v == "on"
+			case "in":
+				p["loopIn"] = v
+			case "out":
+				p["loopOut"] = v
+			default:
+				p[k] = v
+			}
+		}
+		var st magicplug.StackTimecode
+		method := "stack.timecode.get"
+		if len(p) > 1 {
+			method = "stack.timecode.set"
+		}
+		if err = c.Call(method, p, &st); err == nil {
+			fmt.Printf("PB%d external=%v offset=%s loop=%v in=%s out=%s\n", st.Playback, st.External, st.Offset.Text, st.Loop, st.LoopIn.Text, st.LoopOut.Text)
+		}
 	case "tcwatch":
 		var pbs []int
 		for i := 1; i < len(a); i++ {

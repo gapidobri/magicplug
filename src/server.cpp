@@ -69,7 +69,9 @@ const QHash<QString, QString> &methodPermissions()
         add("exec.control", {"exec.press", "exec.activate", "exec.release"});
         add("programmer", {"programmer.clear", "programmer.intensity", "programmer.attribute", "selection.add",
                            "selection.remove", "selection.clear", "selection.group"});
-        add("cue.edit", {"cue.record", "cue.update", "cue.set", "cue.create", "stack.add", "stack.remove", "cue.delete"});
+        add("cue.edit", {"cue.record", "cue.update", "cue.set", "cue.create", "stack.add", "stack.remove", "cue.delete",
+                          "stack.timecode.set"});
+        add("timecode", {"timecode.simulator", "timecode.play", "timecode.pause", "timecode.set", "timecode.generate"});
         add("remote.command", {"command"});
         add("ui", {"menu.add", "menu.remove"});
         add("app", {"app.quit", "ui.screenshot", "plugins.start", "plugins.stop", "plugins.restart", "plugins.reload",
@@ -128,16 +130,25 @@ QJsonObject timecodeFields(int value)
 }
 // Timecode from params: "value" (MagicQ hundredths) or "text" ("[-]hh/mm/ss.ff", ':' also accepted;
 // shorter forms count from the right: "ss.ff", "mm/ss.ff", "ss").
+bool parseTime(const QJsonValue &v, int *out);
 bool parseTimecode(const QJsonObject &p, int *out)
 {
     const QJsonValue v = p.value(QStringLiteral("value"));
+    return parseTime(v.isUndefined() ? p.value(QStringLiteral("text")) : v, out);
+}
+
+// A time as a number (MagicQ hundredths) or a string ("[-]hh/mm/ss.ff", ':' also accepted; shorter forms
+// count from the right: "ss.ff", "mm/ss.ff", "ss").
+bool parseTime(const QJsonValue &v, int *out)
+{
     if (v.isDouble()) {
         const double d = v.toDouble();
         if (d != std::floor(d) || std::abs(d) > 99 * 360000.0) return false;
         *out = int(d);
         return true;
     }
-    QString t = p.value(QStringLiteral("text")).toString().trimmed();
+    if (!v.isString()) return false;
+    QString t = v.toString().trimmed();
     if (t.isEmpty()) return false;
     const bool neg = t.startsWith(QLatin1Char('-'));
     if (neg) t.remove(0, 1);
@@ -169,6 +180,8 @@ QJsonObject timecodeJson(const native::Timecode &t)
 {
     QJsonObject o = timecodeFields(t.value);
     o.insert(QStringLiteral("simulator"), t.simulator);
+    o.insert(QStringLiteral("running"), t.running);
+    if (t.generatePlayback) o.insert(QStringLiteral("generatePlayback"), t.generatePlayback);
     return o;
 }
 QJsonObject playbackTimecodeJson(const native::PlaybackTimecode &t)
@@ -400,6 +413,7 @@ QString pbError(native::PbResult r)
     case native::PbResult::Locked: return QStringLiteral("console is locked");
     case native::PbResult::Refused: return QStringLiteral("MagicQ did not record");
     case native::PbResult::ExternalTimecode: return QStringLiteral("cue stack is set to External timecode");
+    case native::PbResult::SimulatorOff: return QStringLiteral("the Timecode Simulator is off (timecode.simulator on:true)");
     default: return native::status();
     }
 }
@@ -478,7 +492,7 @@ void dispatch(Client *c, const QByteArray &line)
                                                    QStringLiteral("selection.add"), QStringLiteral("selection.remove"),
                                                    QStringLiteral("selection.clear"), QStringLiteral("selection.group"),
                                                    QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"), QStringLiteral("programmer.get"), QStringLiteral("playback.get"), QStringLiteral("timecode.get"), QStringLiteral("playback.go"), QStringLiteral("playback.release"),
-                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("playback.timecode.play"), QStringLiteral("playback.timecode.pause"), QStringLiteral("playback.timecode.set"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("cue.record"), QStringLiteral("cue.update"), QStringLiteral("cue.set"), QStringLiteral("cue.get"), QStringLiteral("cue.create"), QStringLiteral("stack.add"), QStringLiteral("stack.remove"), QStringLiteral("cue.delete"), QStringLiteral("exec.get"), QStringLiteral("exec.press"), QStringLiteral("exec.activate"), QStringLiteral("exec.release"), QStringLiteral("plugins.list"),
+                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("playback.timecode.play"), QStringLiteral("playback.timecode.pause"), QStringLiteral("playback.timecode.set"), QStringLiteral("timecode.simulator"), QStringLiteral("timecode.play"), QStringLiteral("timecode.pause"), QStringLiteral("timecode.set"), QStringLiteral("timecode.generate"), QStringLiteral("stack.timecode.get"), QStringLiteral("stack.timecode.set"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("cue.record"), QStringLiteral("cue.update"), QStringLiteral("cue.set"), QStringLiteral("cue.get"), QStringLiteral("cue.create"), QStringLiteral("stack.add"), QStringLiteral("stack.remove"), QStringLiteral("cue.delete"), QStringLiteral("exec.get"), QStringLiteral("exec.press"), QStringLiteral("exec.activate"), QStringLiteral("exec.release"), QStringLiteral("plugins.list"),
                                                    QStringLiteral("plugins.start"), QStringLiteral("plugins.stop"), QStringLiteral("plugins.restart"), QStringLiteral("plugins.reload"),
                                                    QStringLiteral("plugins.enable"), QStringLiteral("plugins.disable"), QStringLiteral("plugins.stopAll"), QStringLiteral("plugins.refresh"),
                                                    QStringLiteral("settings.get"), QStringLiteral("settings.set"),
@@ -858,6 +872,78 @@ void dispatch(Client *c, const QByteArray &line)
                          : r == native::PbResult::NotAllowed ? NotPermitted : InvalidParams, pbError(r));
     }
 
+    if (method == QLatin1String("timecode.simulator") || method == QLatin1String("timecode.play")
+        || method == QLatin1String("timecode.pause") || method == QLatin1String("timecode.set")
+        || method == QLatin1String("timecode.generate")) {
+        native::PbResult r;
+        if (method == QLatin1String("timecode.simulator")) {
+            const QJsonValue on = p.value(QStringLiteral("on"));
+            if (!on.isBool()) return fail(c, id, InvalidParams, QStringLiteral("on: true or false"));
+            if (!takeToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many actions per second"));
+            r = native::timecodeSimulator(on.toBool());
+        } else if (method == QLatin1String("timecode.play") || method == QLatin1String("timecode.pause")) {
+            if (!takeToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many actions per second"));
+            r = native::timecodeRun(method == QLatin1String("timecode.play"));
+        } else if (method == QLatin1String("timecode.set")) {
+            int value = 0;
+            if (!parseTimecode(p, &value))
+                return fail(c, id, InvalidParams, QStringLiteral("need value (hundredths) or text (\"hh/mm/ss.ff\" or \"hh:mm:ss.ff\")"));
+            if (!takeToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many actions per second"));
+            r = native::timecodeSet(value);
+        } else {
+            const QString mode = p.value(QStringLiteral("mode")).toString();
+            int value = 0;
+            const bool hasValue = p.contains(QStringLiteral("value")) || p.contains(QStringLiteral("text"));
+            if (hasValue && (mode != QLatin1String("on") || !parseTimecode(p, &value)))
+                return fail(c, id, InvalidParams, QStringLiteral("value/text: only with mode \"on\", hundredths or \"hh/mm/ss.ff\""));
+            native::GenerateMode m;
+            if (mode == QLatin1String("off")) m = native::GenerateMode::Off;
+            else if (mode == QLatin1String("on")) m = native::GenerateMode::On;
+            else if (mode == QLatin1String("playback")) m = native::GenerateMode::Playback;
+            else return fail(c, id, InvalidParams, QStringLiteral("mode: \"off\", \"on\" or \"playback\""));
+            if (!takeToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many actions per second"));
+            r = native::timecodeGenerate(m, p.value(QStringLiteral("playback")).toInt(0), hasValue, value);
+        }
+        if (r == native::PbResult::Ok) return reply(c, id, QJsonObject{});
+        return fail(c, id, r == native::PbResult::Unavailable ? Unavailable
+                         : r == native::PbResult::NotAllowed ? NotPermitted : InvalidParams, pbError(r));
+    }
+    if (method == QLatin1String("stack.timecode.get") || method == QLatin1String("stack.timecode.set")) {
+        const int pb = p.value(QStringLiteral("playback")).toInt(0);
+        native::PbResult r = native::PbResult::Ok;
+        if (method == QLatin1String("stack.timecode.set")) {
+            native::StackTimecodeChange ch;
+            auto time = [&](const char *key, bool *set, int *v) {
+                const QJsonValue x = p.value(QLatin1String(key));
+                if (x.isUndefined()) return true;
+                *set = true;
+                return parseTime(x, v);
+            };
+            if (!time("offset", &ch.setOffset, &ch.offset) || !time("loopIn", &ch.setLoopIn, &ch.loopIn)
+                || !time("loopOut", &ch.setLoopOut, &ch.loopOut))
+                return fail(c, id, InvalidParams, QStringLiteral("offset, loopIn, loopOut: hundredths or \"hh/mm/ss.ff\""));
+            if (p.contains(QStringLiteral("loop"))) {
+                if (!p.value(QStringLiteral("loop")).isBool()) return fail(c, id, InvalidParams, QStringLiteral("loop: true or false"));
+                ch.setLoop = true;
+                ch.loop = p.value(QStringLiteral("loop")).toBool();
+            }
+            if (!ch.setOffset && !ch.setLoop && !ch.setLoopIn && !ch.setLoopOut)
+                return fail(c, id, InvalidParams, QStringLiteral("nothing to change: offset, loop, loopIn, loopOut"));
+            if (!takeToken(c)) return fail(c, id, RateLimited, QStringLiteral("too many actions per second"));
+            r = native::setStackTimecodeOptions(pb, ch);
+        }
+        native::StackTimecodeOptions o;
+        if (r == native::PbResult::Ok) r = native::stackTimecodeOptions(pb, &o);
+        if (r != native::PbResult::Ok)
+            return fail(c, id, r == native::PbResult::Unavailable ? Unavailable
+                             : r == native::PbResult::NotAllowed ? NotPermitted : InvalidParams,
+                        r == native::PbResult::NotAllowed && method == QLatin1String("stack.timecode.get")
+                            ? QStringLiteral("playback: 1..%1").arg(native::kPlaybacks) : pbError(r));
+        return reply(c, id, QJsonObject{{QStringLiteral("playback"), pb}, {QStringLiteral("external"), o.external},
+                                        {QStringLiteral("offset"), timecodeFields(o.offset)}, {QStringLiteral("loop"), o.loop},
+                                        {QStringLiteral("loopIn"), timecodeFields(o.loopIn)},
+                                        {QStringLiteral("loopOut"), timecodeFields(o.loopOut)}});
+    }
     if (method == QLatin1String("timecode.get")) {
         native::Timecode tc;
         bool ok = false;
@@ -1130,7 +1216,7 @@ void pollTimecode()
     if (anySubscribed({"timecode"})) {
         native::Timecode t;
         if (native::mainTimecode(&t)) {
-            if (haveMain && (t.value != lastMain.value || t.simulator != lastMain.simulator))
+            if (haveMain && (t.value != lastMain.value || t.simulator != lastMain.simulator || t.running != lastMain.running))
                 emitEvent(QStringLiteral("timecode"), timecodeJson(t));
             lastMain = t;
             haveMain = true;

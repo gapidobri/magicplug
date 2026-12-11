@@ -597,7 +597,10 @@ type Timecode struct {
 	Minutes   int    `json:"minutes"`
 	Seconds   int    `json:"seconds"`
 	Frames    int    `json:"frames"`
-	Simulator bool   `json:"simulator"` // main timecode only: the Timecode Simulator is running
+	Simulator bool   `json:"simulator"` // main timecode only: the Timecode Simulator is on
+	Running   bool   `json:"running"`   // main timecode only: ... and running
+	// GeneratePlayback is set when timecode generation follows a playback's internal timecode (macro W2).
+	GeneratePlayback int `json:"generatePlayback,omitempty"`
 }
 
 // PlaybackTimecode is the internal timecode of a playback whose cue stack runs on internal timecode.
@@ -640,6 +643,93 @@ func (c *Client) PlaybackTimecodeSet(pb, value int) error {
 // "hh:mm:ss.ff"; shorter forms count from the right ("90", "1:30.5").
 func (c *Client) PlaybackTimecodeSetText(pb int, text string) error {
 	return c.Call("playback.timecode.set", map[string]any{"playback": pb, "text": text}, nil)
+}
+
+// TimecodeSimulator turns the Timecode Simulator on or off (Setup, soft button Y). While it is on,
+// received timecode is ignored. Needs the "timecode" permission.
+func (c *Client) TimecodeSimulator(on bool) error {
+	return c.Call("timecode.simulator", map[string]any{"on": on}, nil)
+}
+
+// TimecodePlay starts the Timecode Simulator (it must be on).
+func (c *Client) TimecodePlay() error { return c.Call("timecode.play", nil, nil) }
+
+// TimecodePause stops the Timecode Simulator where it is.
+func (c *Client) TimecodePause() error { return c.Call("timecode.pause", nil, nil) }
+
+// TimecodeSet sets the main timecode (MagicQ hundredths): the simulator's time, or the free-running
+// generation time.
+func (c *Client) TimecodeSet(value int) error {
+	return c.Call("timecode.set", map[string]any{"value": value}, nil)
+}
+
+// TimecodeSetText is TimecodeSet with a time such as "00/01/30.00" or "1:30".
+func (c *Client) TimecodeSetText(text string) error {
+	return c.Call("timecode.set", map[string]any{"text": text}, nil)
+}
+
+// TimecodeGenerate turns timecode generation on or off (cue stack macros W1 / W0). What is sent (LTC,
+// MIDI, Art-Net) is MagicQ's Timecode Generation setting.
+func (c *Client) TimecodeGenerate(on bool) error {
+	mode := "off"
+	if on {
+		mode = "on"
+	}
+	return c.Call("timecode.generate", map[string]any{"mode": mode}, nil)
+}
+
+// TimecodeGenerateFrom sets the timecode to value and starts generating from there (macro Q).
+func (c *Client) TimecodeGenerateFrom(value int) error {
+	return c.Call("timecode.generate", map[string]any{"mode": "on", "value": value}, nil)
+}
+
+// TimecodeGeneratePlayback generates the internal timecode of playback pb (1..10) (macro W2).
+func (c *Client) TimecodeGeneratePlayback(pb int) error {
+	return c.Call("timecode.generate", map[string]any{"mode": "playback", "playback": pb}, nil)
+}
+
+// StackTimecode is a cue stack's timecode options (Cue Stack, View Options, Timecode).
+type StackTimecode struct {
+	Playback int      `json:"playback"`
+	External bool     `json:"external"`
+	Offset   Timecode `json:"offset"`
+	Loop     bool     `json:"loop"`
+	LoopIn   Timecode `json:"loopIn"`
+	LoopOut  Timecode `json:"loopOut"`
+}
+
+// StackTimecode returns the timecode options of playback pb's cue stack (1..202).
+func (c *Client) StackTimecode(pb int) (StackTimecode, error) {
+	var r StackTimecode
+	err := c.Call("stack.timecode.get", map[string]any{"playback": pb}, &r)
+	return r, err
+}
+
+// StackTimecodeChange lists the options to change; nil fields stay as they are. Times are MagicQ
+// hundredths. Needs the "cue.edit" permission.
+type StackTimecodeChange struct {
+	Offset, LoopIn, LoopOut *int
+	Loop                    *bool
+}
+
+// SetStackTimecode changes the timecode options of playback pb's cue stack (1..10) and returns them.
+func (c *Client) SetStackTimecode(pb int, ch StackTimecodeChange) (StackTimecode, error) {
+	p := map[string]any{"playback": pb}
+	if ch.Offset != nil {
+		p["offset"] = *ch.Offset
+	}
+	if ch.LoopIn != nil {
+		p["loopIn"] = *ch.LoopIn
+	}
+	if ch.LoopOut != nil {
+		p["loopOut"] = *ch.LoopOut
+	}
+	if ch.Loop != nil {
+		p["loop"] = *ch.Loop
+	}
+	var r StackTimecode
+	err := c.Call("stack.timecode.set", p, &r)
+	return r, err
 }
 
 // OnTimecode calls fn whenever the main timecode changes (simulator, decoded or generated), once per frame.

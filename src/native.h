@@ -85,7 +85,9 @@ CueInfo cueInfo(int pb, int cueIndex);
 // the frame number for external timecode and 1/100 s for a cue stack's internal timecode.
 struct Timecode {
     int value = 0;
-    bool simulator = false; // main timecode only: the Timecode Simulator is running
+    bool simulator = false;  // the Timecode Simulator is on (Setup soft button Y)
+    bool running = false;    // ... and running (soft button X)
+    int generatePlayback = 0; // 1-based: generation follows this playback's internal timecode (macro W2), else 0
 };
 // The timecode the Status Display shows (decoded, generated or simulated).
 bool mainTimecode(Timecode *out);
@@ -113,7 +115,7 @@ bool stackRevisions(StackRev out[kPlaybacks]);
 // Only playbacks 1..10 can be controlled: those are always available in MagicQ PC; higher
 // numbers depend on MagicQ's licence/hardware checks, which we don't call or copy.
 constexpr int kControllablePlaybacks = 10;
-enum class PbResult { Ok, Unavailable, NotAllowed, NoStack, NotActive, BadCue, Locked, Refused, ExternalTimecode };
+enum class PbResult { Ok, Unavailable, NotAllowed, NoStack, NotActive, BadCue, Locked, Refused, ExternalTimecode, SimulatorOff };
 PbResult playbackGo(int pb);                    // Go; activates an inactive playback
 PbResult playbackRelease(int pb);
 PbResult playbackLevel(int pb, double percent); // fader level 0..100
@@ -125,6 +127,32 @@ int cueIndexById(int pb, double cueId);         // -1 if not found
 enum class TimecodeAction { Play, Pause };
 PbResult playbackTimecodeControl(int playback, TimecodeAction action);
 PbResult playbackTimecodeSet(int playback, int value); // MagicQ hundredths, as PlaybackTimecode::value
+
+// ---- main timecode control (GUI thread) ----
+// Simulator on/off and start/stop: MagicQ has no function for these; its Setup soft buttons and Execute-grid TC
+// items flip bits 2 / 3 of the timecode flags atomically and mark the Setup window for redraw. We do the same.
+PbResult timecodeSimulator(bool on);
+PbResult timecodeRun(bool run);   // SimulatorOff unless the simulator is on
+PbResult timecodeSet(int value);  // the simulator's time / free-running generation time (macro Q's setter)
+// Timecode generation, the cue stack macros: Off = W0, On = W1 (or Q<value> with setValue), Playback = W2.
+enum class GenerateMode { Off, On, Playback };
+PbResult timecodeGenerate(GenerateMode mode, int playback = 0, bool setValue = false, int value = 0);
+
+// ---- cue stack timecode options (Cue Stack, View Options, Timecode) ----
+struct StackTimecodeOptions {
+    bool external = false; // External timecode
+    int offset = 0;        // Timecode offset (hundredths, may be negative)
+    bool loop = false;     // Enable timecode loop
+    int loopIn = 0, loopOut = 0;
+};
+PbResult stackTimecodeOptions(int playback, StackTimecodeOptions *out); // playbacks 1..202
+struct StackTimecodeChange {
+    bool setOffset = false, setLoop = false, setLoopIn = false, setLoopOut = false;
+    int offset = 0, loopIn = 0, loopOut = 0;
+    bool loop = false;
+};
+// Playbacks 1..10. Like the options window: loop in/out are >= 0 and kept in order (in <= out).
+PbResult setStackTimecodeOptions(int playback, const StackTimecodeChange &change);
 
 // Move on-screen fader 1..10 like a physical (non-motorised) fader, e.g. from a MIDI controller.
 // The level follows straight away: MagicQ's pick-up compares with the on-screen fader's position,

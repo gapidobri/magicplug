@@ -214,7 +214,26 @@ Binding g_pbTimecodePause{"pb_timecode_pause", 0x1006f4f78,
     "1f2403716900005400008052c0035fd6f657bda9f44f01a9fd7b02a9fd830091"
     "549900f094c23591935a60f8730500b4684e4239a804283768a64839e8042037"};
 
-Binding *const kBindings[] = {&g_pbTimecode, &g_pbTimecodeSet, &g_pbTimecodePlay, &g_pbTimecodePause, &g_remoteExecLocal, &g_clearProgrammer, &g_resetProgCache, &g_selectHead,
+// void tc_set_current(uint tc)   (macro Q, Setup/Exec simulator "Set TC"): main timecode = tc, flags |= 2
+Binding g_tcSetCurrent{"tc_set_current", 0x1002b3cc0, "c80801f008413791490080520831e9b8c80801f00821379100fd9f8820008052"};
+// void tc_generate(int enable, int setValue, uint tc)   (macros W0/W1 = (on,0,0), Q = (1,1,tc)): all generators
+Binding g_tcGenerate{"tc_generate", 0x1004ff150,
+    "f657bda9f44f01a9fd7b02a9fd830091f30302aaf50301aaf40300aa28cb00b0"
+    "08615679e800003428cb00b000715679e10314aae20315aae30313aa7bffff97"};
+// void window_dirty(uint window)   (4 = Setup; what the simulator soft buttons call)
+Binding g_windowDirty{"window_dirty", 0x10071b764, "1fd00071a8000054a8f900f008a13d912900805209592078c0035fd6"};
+// int stack_set_tc_offset(stack *, int)   (SHIFT + encoder D in the Cue Stack window; also the stack's TC tracks)
+Binding g_stackSetTcOffset{"stack_set_tc_offset", 0x1001aee5c,
+    "e00a00b4f44fbea9fd7b01a9fd430091f30300aa019801b90834407954d100f0"
+    "94a20f91a80000b4807a68f8600000b4013800b9194e0294683a4079c80000b4"};
+// void stacks_apply(void)   (after a stack option change: re-syncs playbacks whose stack has +0x228 bit 3)
+Binding g_stacksApply{"stacks_apply", 0x1006e6020,
+    "48e7009008e13691080140f9298b00d02aa144f91f010aeba10000542800805289eb00d028d91179c0035fd6"};
+// void stack_windows_dirty(void)
+Binding g_stackWindowsDirty{"stack_windows_dirty", 0x10071ba60, "a8f900f008113e912900805209010079093100790945007909750079c0035fd6"};
+
+Binding *const kBindings[] = {&g_pbTimecode, &g_pbTimecodeSet, &g_pbTimecodePlay, &g_pbTimecodePause, &g_tcSetCurrent,
+                              &g_tcGenerate, &g_windowDirty, &g_stackSetTcOffset, &g_stacksApply, &g_stackWindowsDirty, &g_remoteExecLocal, &g_clearProgrammer, &g_resetProgCache, &g_selectHead,
                               &g_deselectHead, &g_deselectAll, &g_selectGroup, &g_markWindowsDirty,
                               &g_timingInit, &g_setAttr, &g_pbActivate, &g_pbGo, &g_pbRelease,
                               &g_pbSetLevel, &g_pbFaderFeedback, &g_pbGoToCue, &g_panelSetFader, &g_panelFaderInput,
@@ -977,7 +996,18 @@ bool stackRevisions(StackRev out[kPlaybacks])
 // ---- timecode ----------------------------------------------------------------
 namespace {
 constexpr uint64_t kMainTimecode = 0x1023cedc8; // u32, written atomically by MagicQ's timecode thread
-constexpr uint64_t kTimecodeFlags = 0x1023cedd0; // bit 2: Timecode Simulator on (Status Display "SIMTC")
+constexpr uint64_t kTimecodeFlags = 0x1023cedd0; // bit 2: Timecode Simulator on (Status Display "SIMTC"), bit 3: running
+constexpr uint64_t kTcGenSource = 0x1023cedec;   // macro W2: 0x10000 | playback index (0-based), else 0
+constexpr uint32_t kSimOn = 4, kSimRunning = 8;
+constexpr int kSetupWindow = 4;
+
+uint32_t *tcFlags() { return reinterpret_cast<uint32_t *>(kTimecodeFlags + uint64_t(g_slide)); }
+
+bool consoleLocked()
+{
+    uint8_t locked = 0;
+    return rd(kConsoleLocked + uint64_t(g_slide), &locked) && locked;
+}
 }
 
 bool mainTimecode(Timecode *out)
@@ -987,7 +1017,10 @@ bool mainTimecode(Timecode *out)
     uint32_t v = 0, flags = 0;
     if (!rd(kMainTimecode + uint64_t(g_slide), &v) || !rd(kTimecodeFlags + uint64_t(g_slide), &flags)) return false;
     out->value = int32_t(v);
-    out->simulator = flags & 4;
+    out->simulator = flags & kSimOn;
+    out->running = (flags & kSimOn) && (flags & kSimRunning);
+    uint32_t gen = 0;
+    if (rd(kTcGenSource + uint64_t(g_slide), &gen) && (gen & 0x10000)) out->generatePlayback = int(gen & 0xffff) + 1;
     return true;
 }
 
@@ -1011,6 +1044,120 @@ QList<PlaybackTimecode> playbackTimecodes(bool *ok)
     }
     if (ok) *ok = true;
     return out;
+}
+
+PbResult timecodeSimulator(bool on)
+{
+    if (!ready({&g_windowDirty}, "timecodeSimulator") || !onGuiThread("timecodeSimulator")) return PbResult::Unavailable;
+    if (consoleLocked()) return PbResult::Locked;
+    // As Setup soft button Y (FUN_100526ad0 case 0x4003a): atomic bit 2, then redraw Setup.
+    if (on) __atomic_fetch_or(tcFlags(), kSimOn, __ATOMIC_SEQ_CST);
+    else __atomic_fetch_and(tcFlags(), ~kSimOn, __ATOMIC_SEQ_CST);
+    fn<void (*)(uint32_t)>(g_windowDirty)(kSetupWindow);
+    log(QStringLiteral("timecode simulator %1").arg(on ? QStringLiteral("on") : QStringLiteral("off")));
+    return PbResult::Ok;
+}
+
+PbResult timecodeRun(bool run)
+{
+    if (!ready({&g_windowDirty}, "timecodeRun") || !onGuiThread("timecodeRun")) return PbResult::Unavailable;
+    if (consoleLocked()) return PbResult::Locked;
+    if (!(__atomic_load_n(tcFlags(), __ATOMIC_SEQ_CST) & kSimOn)) return PbResult::SimulatorOff;
+    // As Setup soft button X with nothing typed / Execute TC items Start and Stop: atomic bit 3.
+    if (run) __atomic_fetch_or(tcFlags(), kSimRunning, __ATOMIC_SEQ_CST);
+    else __atomic_fetch_and(tcFlags(), ~kSimRunning, __ATOMIC_SEQ_CST);
+    fn<void (*)(uint32_t)>(g_windowDirty)(kSetupWindow);
+    log(QStringLiteral("timecode simulator %1").arg(run ? QStringLiteral("started") : QStringLiteral("stopped")));
+    return PbResult::Ok;
+}
+
+PbResult timecodeSet(int value)
+{
+    if (!ready({&g_tcSetCurrent, &g_windowDirty}, "timecodeSet") || !onGuiThread("timecodeSet")) return PbResult::Unavailable;
+    if (consoleLocked()) return PbResult::Locked;
+    fn<void (*)(uint32_t)>(g_tcSetCurrent)(uint32_t(value));
+    fn<void (*)(uint32_t)>(g_windowDirty)(kSetupWindow);
+    log(QStringLiteral("timecode set to %1").arg(value));
+    return PbResult::Ok;
+}
+
+PbResult timecodeGenerate(GenerateMode mode, int pb1, bool setValue, int value)
+{
+    if (!ready({&g_tcGenerate, &g_tcSetCurrent}, "timecodeGenerate") || !onGuiThread("timecodeGenerate")) return PbResult::Unavailable;
+    if (consoleLocked()) return PbResult::Locked;
+    auto *source = reinterpret_cast<uint32_t *>(kTcGenSource + uint64_t(g_slide));
+    switch (mode) {
+    case GenerateMode::Playback: // W2
+        if (pb1 < 1 || pb1 > kControllablePlaybacks) return PbResult::NotAllowed;
+        if (!stackOf(pb1 - 1)) return PbResult::NoStack;
+        *source = 0x10000u | uint32_t(pb1 - 1);
+        break;
+    case GenerateMode::On:
+        if (setValue) { // Q<tc>
+            fn<void (*)(uint32_t)>(g_tcSetCurrent)(uint32_t(value));
+            fn<void (*)(int, int, uint32_t)>(g_tcGenerate)(1, 1, uint32_t(value));
+        } else { // W1
+            fn<void (*)(int, int, uint32_t)>(g_tcGenerate)(1, 0, 0);
+            *source = 0;
+        }
+        break;
+    case GenerateMode::Off: // W0
+        fn<void (*)(int, int, uint32_t)>(g_tcGenerate)(0, 0, 0);
+        *source = 0;
+        break;
+    }
+    log(QStringLiteral("timecode generation %1").arg(mode == GenerateMode::Off ? QStringLiteral("off")
+                                                     : mode == GenerateMode::On ? QStringLiteral("on")
+                                                                                : QStringLiteral("from playback %1").arg(pb1)));
+    return PbResult::Ok;
+}
+
+PbResult stackTimecodeOptions(int pb1, StackTimecodeOptions *out)
+{
+    *out = StackTimecodeOptions{};
+    if (pb1 < 1 || pb1 > kPlaybacks) return PbResult::NotAllowed;
+    if (!init() || !g_selectHead.fn) return PbResult::Unavailable;
+    const uint64_t stack = stackOf(pb1 - 1);
+    if (!stack) return PbResult::NoStack;
+    uint8_t f93 = 0, f99 = 0;
+    int32_t off = 0;
+    uint32_t in = 0, outT = 0;
+    if (!rd(stack + 0x93, &f93) || !rd(stack + 0x99, &f99) || !rd(stack + 0x198, &off) || !rd(stack + 0x19c, &in)
+        || !rd(stack + 0x1a0, &outT))
+        return PbResult::Unavailable;
+    *out = StackTimecodeOptions{bool(f93 & 0x20), off, bool(f99 & 0x20), int(in), int(outT)};
+    return PbResult::Ok;
+}
+
+PbResult setStackTimecodeOptions(int pb1, const StackTimecodeChange &ch)
+{
+    int pb;
+    if (auto r = pbCheck(pb1, {&g_stackSetTcOffset, &g_stackChanged, &g_stacksApply, &g_stackWindowsDirty},
+                         "setStackTimecodeOptions", &pb); r != PbResult::Ok)
+        return r;
+    if (consoleLocked()) return PbResult::Locked;
+    const uint64_t stack = stackOf(pb);
+    if (!stack) return PbResult::NoStack;
+    // Stack fields: +0x198 offset, +0x19c loop in, +0x1a0 loop out, +0x98 bit 13 loop enabled (options 0x62..0x65).
+    if (ch.setOffset) fn<int (*)(uint64_t, int32_t)>(g_stackSetTcOffset)(stack, ch.offset);
+    auto *loopIn = reinterpret_cast<uint32_t *>(stack + 0x19c), *loopOut = reinterpret_cast<uint32_t *>(stack + 0x1a0);
+    if (ch.setLoopIn) { // option 0x64: negative -> 0, out follows if below
+        *loopIn = uint32_t(std::max(ch.loopIn, 0));
+        if (*loopOut < *loopIn) *loopOut = *loopIn;
+    }
+    if (ch.setLoopOut) { // option 0x65: in follows if above
+        *loopOut = uint32_t(std::max(ch.loopOut, 0));
+        if (*loopOut < *loopIn) *loopIn = *loopOut;
+    }
+    auto *flags98 = reinterpret_cast<uint32_t *>(stack + 0x98);
+    if (ch.setLoop) *flags98 = ch.loop ? (*flags98 | 0x2000u) : (*flags98 & ~0x2000u);
+    // The option setter's commit (FUN_1001b0530 tail): mark for re-sync, network sync, apply, redraw.
+    *reinterpret_cast<uint32_t *>(stack + 0x228) |= 8;
+    fn<int (*)(uint64_t)>(g_stackChanged)(stack);
+    fn<void (*)()>(g_stacksApply)();
+    fn<void (*)()>(g_stackWindowsDirty)();
+    log(QStringLiteral("playback %1 timecode options changed").arg(pb1));
+    return PbResult::Ok;
 }
 
 namespace {
@@ -1317,6 +1464,12 @@ bool mainTimecode(Timecode *out) { *out = Timecode{}; return false; }
 QList<PlaybackTimecode> playbackTimecodes(bool *ok) { if (ok) *ok = false; return {}; }
 PbResult playbackTimecodeControl(int, TimecodeAction) { return PbResult::Unavailable; }
 PbResult playbackTimecodeSet(int, int) { return PbResult::Unavailable; }
+PbResult timecodeSimulator(bool) { return PbResult::Unavailable; }
+PbResult timecodeRun(bool) { return PbResult::Unavailable; }
+PbResult timecodeSet(int) { return PbResult::Unavailable; }
+PbResult timecodeGenerate(GenerateMode, int, bool, int) { return PbResult::Unavailable; }
+PbResult stackTimecodeOptions(int, StackTimecodeOptions *o) { *o = StackTimecodeOptions{}; return PbResult::Unavailable; }
+PbResult setStackTimecodeOptions(int, const StackTimecodeChange &) { return PbResult::Unavailable; }
 CueInfo cueInfo(int, int) { return {}; }
 QByteArray debugRead(uint64_t, bool, qint64, int, QString *err) { *err = QStringLiteral("unsupported"); return {}; }
 QList<HeadInfo> heads() { return {}; }

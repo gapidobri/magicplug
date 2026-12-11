@@ -72,7 +72,7 @@ matching `*.get` method.
 | `programmer.changed` | `{heads, values}` | programmer contents changed; call `programmer.get` for them (250 ms) |
 | `selection.changed` | `{heads: [...]}` | selection changed (250 ms) |
 | `exec.changed` | `{grid}` | something View Execute shows in that grid changed: item state, colour, text, layout; call `exec.get` (50 ms) |
-| `timecode` | `{value, text, hours, minutes, seconds, frames, simulator}` | the main timecode (what the Status Display shows: simulator, LTC/MIDI/Art-Net decode or generation) changed, once per frame (10 ms) |
+| `timecode` | `{value, text, hours, minutes, seconds, frames, simulator, running, generatePlayback?}` | the main timecode (what the Status Display shows: simulator, LTC/MIDI/Art-Net decode or generation) changed, once per frame (10 ms) |
 | `playback.timecode` | `{playback, value, text, hours, minutes, seconds, frames, stopped}` | the internal timecode of an active playback (stack not set to External timecode) changed, up to 100/s (10 ms) |
 | `window.front` | `{name}` e.g. `"Patch"`, `"Prog"`, `"Output"` | a MagicQ window came to the front |
 | `menu.triggered` | `{id}` | always delivered, to the plugin that added the item |
@@ -95,7 +95,8 @@ Manager) are not plugins and are not restricted; the socket only accepts the use
 | `playback.control` | `playback.go/release/level/jump`, `playback.timecode.play/pause/set`, `fader.move` |
 | `exec.control` | `exec.press/activate/release` |
 | `programmer` | `programmer.clear/intensity/attribute`, `selection.add/remove/clear/group` |
-| `cue.edit` | `cue.record/update/set/create/delete`, `stack.add/remove` |
+| `cue.edit` | `cue.record/update/set/create/delete`, `stack.add/remove`, `stack.timecode.set` |
+| `timecode` | `timecode.simulator/play/pause/set/generate` |
 | `remote.command` | `command` |
 | `ui` | `menu.add/remove` |
 | `app` | `app.quit`, `ui.screenshot`, `plugins.*` on other plugins, `debug.read` |
@@ -128,12 +129,13 @@ Otherwise it fails with error 13.
 react to tags like `@rain start`. Checked every 10 ms while subscribed, because MagicQ's Go flag lasts one frame (~30 ms).
 
 ### Timecode: `timecode.get`, events `timecode` and `playback.timecode`
-`timecode.get` → `{main: {value, text, hours, minutes, seconds, frames, simulator}, playbacks: [{playback, value, text, hours, minutes, seconds, frames, stopped}]}`.
+`timecode.get` → `{main: {value, text, hours, minutes, seconds, frames, simulator, running, generatePlayback?}, playbacks: [{playback, value, text, hours, minutes, seconds, frames, stopped}]}`.
 `value` is MagicQ's own encoding, a signed count of hundredths: `h*360000 + m*6000 + s*100 + ff`. `frames` is the
 frame number for external timecode (0..24 at EBU-25) and hundredths of a second for a cue stack's internal timecode,
 which runs at 100 frames per second from 0 when the stack is activated. `text` is as MagicQ shows it, `00/01/02.03`;
 negative times get a leading `-` and every part is negative. `main` is the timecode the Status Display shows;
-`simulator` is true while the Timecode Simulator runs (Setup, soft button Y). `playbacks` lists the active playbacks
+`simulator` is true while the Timecode Simulator is on (Setup, soft button Y), `running` while it
+runs (soft button X); `generatePlayback` is set while generation follows a playback (`timecode.generate` mode `playback`). `playbacks` lists the active playbacks
 whose cue stack is not set to External timecode (Cue Stack, View Options, Timecode), with the time the Cue Stack
 window shows; `stopped` means the stack's timecode is paused.
 The events send the same objects, one per change. The main timecode is checked every 10 ms, so a running source
@@ -152,6 +154,27 @@ from the right (`"90"`, `"1:30.5"`), with an optional leading `-`. Playbacks 1..
 set to External timecode (error 10/13, or -32602 with `playback is not active` / `cue stack is set to External
 timecode`). Play/pause on a timecode that is already playing/paused does nothing and succeeds. To restart from 0, set
 `value: 0` (then `play` if it was paused). Needs the `playback.control` permission; same rate limit as `playback.go`.
+
+### Main timecode: simulator and generation (permission `timecode`)
+| method | params | what |
+|---|---|---|
+| `timecode.simulator` | `on` (bool) | Timecode Simulator on/off (Setup, soft button Y). While on, received timecode is ignored |
+| `timecode.play` / `timecode.pause` | none | start / stop the simulator (soft button X); error `the Timecode Simulator is off` otherwise |
+| `timecode.set` | `value` or `text` | set the main timecode: the simulator's time, or where free-running generation runs from |
+| `timecode.generate` | `mode`: `off` / `on` / `playback`, `playback` (1..10), `value`/`text` (with `on`) | the cue stack macros `W0`, `W1`, `Q<time>` (set the time and generate from it) and `W2` (generate the playback's internal timecode) |
+
+Generation sends whatever Setup, MIDI/Timecode, Timecode Generation selects (LTC, MIDI, Art-Net); with it set to
+None these change MagicQ's state but nothing goes out. The simulator has no MagicQ function to call: like its Setup
+soft buttons and Execute-grid TC items, magicplug flips the simulator bits atomically and redraws Setup.
+
+### Cue stack timecode options: `stack.timecode.get` / `stack.timecode.set`
+`stack.timecode.get {playback}` (1..202) → `{playback, external, offset, loop, loopIn, loopOut}`, times as in
+`timecode.get`. `stack.timecode.set {playback (1..10), offset?, loop?, loopIn?, loopOut?}` (permission `cue.edit`)
+changes the given options of Cue Stack, View Options, Timecode and returns them. Times are hundredths or text.
+`offset` may be negative and goes through MagicQ's own setter (also updates the stack's TC tracks). Loop in/out
+are clamped at 0 and kept in order like the options window: setting loop in above loop out moves loop out up, and the
+other way round. With `loop` on, the internal timecode jumps back to loop in when it passes loop out (loop out 0 =
+no loop). This edits the show.
 
 ### Event `playback.released`
 `{"event":"playback.released","data":{"playback":1}}`

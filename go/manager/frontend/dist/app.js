@@ -10,7 +10,7 @@ let plugins = [];
 
 // Permissions that change MagicQ (highlighted); see docs/PROTOCOL.md → Permissions.
 const PERM = {
-  "show.read": "Read the show", "playback.control": "Control playbacks", "exec.control": "Use exec items",
+  "show.read": "Read the show", "playback.control": "Control playbacks", "exec.control": "Use exec items", "timecode": "Control timecode",
   "programmer": "Use the programmer", "cue.edit": "Edit cues", "remote.command": "Remote Protocol commands",
   "ui": "Add menu items", "app": "Control MagicQ & plugins", "midi": "MIDI", "audio": "Audio", "network": "Network", "files": "Files",
 };
