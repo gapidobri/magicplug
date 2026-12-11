@@ -40,7 +40,7 @@
     <div id="scroll">
       <div id="content">
         <div id="ruler"><div id="loop"><div class="h in"></div><div class="h out"></div></div></div>
-        <div id="lane"></div>
+        <div id="lane"><div id="marquee"></div></div>
         <div id="playhead"><div class="cap"></div></div>
       </div>
     </div>
@@ -49,10 +49,10 @@
   <aside>
     <section id="inspector">
       <h2>Inspector</h2>
-      <div id="insp-empty" class="dim">Select a cue on the timeline.</div>
+      <div id="insp-empty" class="dim">Select cues on the timeline.</div>
       <form id="insp" hidden>
         <div class="title" id="i-title"></div>
-        <label>Time <input id="i-time" spellcheck="false"></label>
+        <label id="i-time-label">Time <input id="i-time" spellcheck="false"></label>
         <label>Delay <input id="i-delay" type="number" min="0" max="1900" step="0.05"> s</label>
         <label>Fade <input id="i-fade" type="number" min="0" max="1900" step="0.05"> s</label>
         <div id="i-shared" class="warn" hidden></div>
@@ -64,8 +64,9 @@
       <div id="offlist"></div>
     </section>
     <section class="help dim">
-      Drag a cue to move it · <b>⇧</b> drag ripples the later cues · drag the fade handle ◆ to set the fade ·
-      click or drag the ruler or playhead to move it (also while the playback is off: Play then starts there) · <b>⌥</b> disables snapping · <b>⌫</b> removes the selected cue from the timeline
+      Click to select, <b>⌘</b>-click or drag a box on the row to select more, <b>⌘A</b> all ·
+      drag to move the selection · <b>⇧</b> drag ripples the later cues · drag a fade handle ◆ to change the selected fades ·
+      click or drag the ruler or playhead to move it (also while the playback is off: Play then starts there) · <b>⌥</b> disables snapping · <b>⌫</b> removes the selected cues from the timeline
     </section>
   </aside>
 </main>

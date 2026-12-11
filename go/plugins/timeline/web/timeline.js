@@ -3,6 +3,7 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
+const MARQUEE = $('marquee'); // kept across lane redraws
 const S = {
   pb: +(localStorage.getItem('timeline.pb') || 1),
   steps: [],          // from stack.steps
@@ -11,7 +12,7 @@ const S = {
   cursor: 0,          // playhead while the playback is off: where Play/Go will start from
   scrub: null,        // {t, sending, pending} while the playhead is dragged
   pxPerSec: 40,
-  sel: null,          // selected step index
+  sel: new Set(),     // selected step indexes
   drag: null,
   undo: [], redo: [],
   signature: '',
@@ -86,7 +87,7 @@ async function load() {
   if (sig !== S.signature) { S.undo = []; S.redo = []; S.signature = sig; }
   sharedQ.clear();
   for (const s of S.steps) sharedQ.set(s.q, (sharedQ.get(s.q) || 0) + 1);
-  if (S.sel != null && !stepAt(S.sel)) S.sel = null;
+  for (const i of S.sel) { const s = stepAt(i); if (!s || s.halt !== 'timecode') S.sel.delete(i); }
   render();
 }
 const reloadSoon = (() => { let t; return () => { clearTimeout(t); t = setTimeout(() => load(), 120); }; })();
@@ -113,13 +114,19 @@ function setTimecodes(label, changes) { // changes: [{index, from, to}] with nul
     [['stack.steps.timecode', {playback: pb, steps: changes.map((c) => ({index: c.index, timecode: c.to}))}]],
     [['stack.steps.timecode', {playback: pb, steps: changes.map((c) => ({index: c.index, timecode: c.from}))}]]));
 }
-function setTimes(label, s, change) { // change: {delay?, fade?}
-  const pb = S.pb, before = {};
-  for (const k of Object.keys(change)) before[k] = s[k];
+function setTimes(label, items) { // items: [{s, change: {delay?, fade?}}], one edit
+  const pb = S.pb;
+  const before = items.map(({s, change}) => {
+    const b = {index: s.index};
+    for (const k of Object.keys(change)) b[k] = s[k];
+    return b;
+  });
   return safe(() => apply(label,
-    [['stack.steps.times', {playback: pb, steps: [{index: s.index, ...change}]}]],
-    [['stack.steps.times', {playback: pb, steps: [{index: s.index, ...before}]}]]));
+    [['stack.steps.times', {playback: pb, steps: items.map(({s, change}) => ({index: s.index, ...change}))}]],
+    [['stack.steps.times', {playback: pb, steps: before}]]));
 }
+const selected = () => tcSteps().filter((s) => S.sel.has(s.index)); // in stack order
+const cueNames = (list) => (list.length === 1 ? `cue ${list[0].cue}` : `${list.length} cues`);
 function setLoop(label, change) { // change: {loop?, loopIn?, loopOut?}
   const pb = S.pb, o = S.opts, before = {};
   for (const k of Object.keys(change)) before[k] = k === 'loop' ? o.loop : o[k].value;
@@ -179,7 +186,7 @@ function renderRuler(width) {
 }
 function renderLane(width) {
   const lane = $('lane');
-  lane.replaceChildren();
+  lane.replaceChildren(MARQUEE);
   const tcs = tcSteps();
   tcs.forEach((s, i) => {
     const start = tcOf(s);
@@ -187,7 +194,7 @@ function renderLane(width) {
     const end = next ? tcOf(next) : Math.max(start + (s.delay + s.fade) * 100 + 500, S.opts && S.opts.loopOut ? S.opts.loopOut.value : 0);
     const x = t2x(start), w = Math.max(6, t2x(end) - x);
     const el = document.createElement('div');
-    el.className = 'clip' + (S.sel === s.index ? ' sel' : '') + (s.ignoreTimecode ? ' ignored' : '')
+    el.className = 'clip' + (S.sel.has(s.index) ? ' sel' : '') + (s.ignoreTimecode ? ' ignored' : '')
       + (S.drag && S.drag.indexes && S.drag.indexes.includes(s.index) ? ' dragging' : '');
     el.style.left = x + 'px'; el.style.width = w + 'px';
     el.dataset.index = s.index;
@@ -234,17 +241,22 @@ function followPlayhead() {
   if (x > sc.scrollLeft + sc.clientWidth - 60 || x < sc.scrollLeft) sc.scrollLeft = Math.max(0, x - 80);
 }
 function renderInspector() {
-  const s = S.sel != null && stepAt(S.sel);
+  const sel = selected(), s = sel[0];
   $('insp').hidden = !s; $('insp-empty').hidden = !!s;
   if (!s) return;
-  $('i-title').textContent = `Cue ${s.cue} ${s.text || ''}  (Q${s.q})`;
+  $('i-title').textContent = sel.length === 1 ? `Cue ${s.cue} ${s.text || ''}  (Q${s.q})`
+    : `${sel.length} cues: ${sel.map((x) => x.cue).join(', ')}`;
+  $('i-time-label').firstChild.textContent = sel.length === 1 ? 'Time ' : 'Start ';
+  const same = (k) => (sel.every((x) => x[k] === s[k]) ? s[k] : '');
   const active = document.activeElement;
   if (active !== $('i-time')) $('i-time').value = fmt(tcOf(s));
-  if (active !== $('i-delay')) $('i-delay').value = s.delay;
-  if (active !== $('i-fade')) $('i-fade').value = s.fade;
-  const n = sharedQ.get(s.q) || 0;
-  $('i-shared').hidden = n < 2;
-  $('i-shared').textContent = `Q${s.q} is used by ${n} steps of this stack: delay and fade change them all.`;
+  if (active !== $('i-delay')) { $('i-delay').value = same('delay'); $('i-delay').placeholder = 'mixed'; }
+  if (active !== $('i-fade')) { $('i-fade').value = same('fade'); $('i-fade').placeholder = 'mixed'; }
+  const shared = [...new Set(sel.map((x) => x.q))].filter((q) => (sharedQ.get(q) || 0) > 1);
+  $('i-shared').hidden = !shared.length;
+  $('i-shared').textContent = shared.map((q) => `Q${q}`).join(', ')
+    + ` ${shared.length === 1 ? 'is' : 'are'} used by more steps of this stack: delay and fade change them all.`;
+  $('i-remove').textContent = sel.length === 1 ? 'Remove from timeline' : `Remove ${sel.length} cues from timeline`;
 }
 function renderOff() {
   const list = $('offlist');
@@ -279,22 +291,40 @@ function snap(t, ev, exclude) {
   const grid = S.pxPerSec >= 80 ? 5 : S.pxPerSec >= 20 ? 10 : 50; // hundredths
   return Math.round(t / grid) * grid;
 }
+// Moving a set of Tc steps by one delta keeps their own order; the limits come from the nearest steps that
+// don't move (MagicQ refuses Tc steps out of stack order).
+function moveLimits(moved) {
+  const tcs = tcSteps(), ids = new Set(moved.map((m) => m.index));
+  let min = -Infinity, max = Infinity;
+  tcs.forEach((s, i) => {
+    if (!ids.has(s.index)) return;
+    min = Math.max(min, -tcOf(s)); // not before 0
+    const p = tcs[i - 1], n = tcs[i + 1];
+    if (p && !ids.has(p.index)) min = Math.max(min, tcOf(p) + 1 - tcOf(s));
+    if (n && !ids.has(n.index)) max = Math.min(max, tcOf(n) - 1 - tcOf(s));
+  });
+  return {min, max};
+}
 $('lane').addEventListener('pointerdown', (ev) => {
   const clip = ev.target.closest('.clip');
-  if (!clip) { S.sel = null; render(); return; }
+  const mod = ev.metaKey || ev.ctrlKey;
+  if (!clip) { marquee(ev, mod); return; }
   const s = stepAt(+clip.dataset.index);
-  S.sel = s.index;
-  const tcs = tcSteps(), pos = tcs.indexOf(s);
+  if (mod) { // toggle, no drag
+    if (S.sel.has(s.index)) S.sel.delete(s.index); else S.sel.add(s.index);
+    render(); return;
+  }
+  const wasSelected = S.sel.has(s.index);
+  if (!wasSelected) S.sel = new Set([s.index]);
+  const tcs = tcSteps(), sel = selected();
   if (ev.target.classList.contains('fh')) {
-    S.drag = {kind: 'fade', s, x0: ev.clientX, fade0: s.fade};
+    S.drag = {kind: 'fade', s, x0: ev.clientX, orig: sel.map((m) => ({index: m.index, fade: m.fade})), wasSelected};
   } else {
     const ripple = ev.shiftKey;
-    const moved = ripple ? tcs.slice(pos) : [s];
+    const moved = ripple ? tcs.slice(tcs.indexOf(sel[0])) : sel;
     S.drag = {
-      kind: 'move', s, x0: ev.clientX, ripple, indexes: moved.map((m) => m.index),
-      orig: moved.map((m) => ({index: m.index, t: tcOf(m)})),
-      min: pos > 0 ? tcOf(tcs[pos - 1]) + 1 : 0,             // Tc steps must stay in stack order
-      max: !ripple && pos < tcs.length - 1 ? tcOf(tcs[pos + 1]) - 1 : Infinity,
+      kind: 'move', s, x0: ev.clientX, ripple, wasSelected, indexes: moved.map((m) => m.index),
+      grab: tcOf(s), orig: moved.map((m) => ({index: m.index, t: tcOf(m)})), ...moveLimits(moved),
     };
   }
   clip.setPointerCapture(ev.pointerId);
@@ -303,13 +333,17 @@ $('lane').addEventListener('pointerdown', (ev) => {
 window.addEventListener('pointermove', (ev) => {
   const d = S.drag; if (!d) return;
   const dt = x2t(ev.clientX - d.x0);
+  if (Math.abs(ev.clientX - d.x0) > 2) d.moved = true;
   if (d.kind === 'fade') {
-    const f = Math.max(0, Math.round((d.fade0 + dt / 100) * 20) / 20); // 0.05 s steps
-    d.s.fade = ev.altKey ? Math.max(0, +(d.fade0 + dt / 100).toFixed(2)) : f;
+    const f0 = d.orig.find((o) => o.index === d.s.index).fade;
+    let f = f0 + dt / 100;
+    f = ev.altKey ? +f.toFixed(2) : Math.round(f * 20) / 20; // 0.05 s steps on the grabbed cue
+    d.delta = Math.max(f, 0) - f0;
+    d.delta = Math.max(d.delta, -Math.min(...d.orig.map((o) => o.fade))); // no fade below 0
+    for (const o of d.orig) stepAt(o.index).fade = +(o.fade + d.delta).toFixed(2);
   } else {
-    let t = snap(d.orig[0].t + dt, ev, d.indexes);
-    t = Math.min(d.max, Math.max(d.min, t));
-    d.delta = t - d.orig[0].t;
+    let delta = snap(d.grab + dt, ev, d.indexes) - d.grab; // snap the grabbed cue
+    d.delta = Math.min(d.max, Math.max(d.min, delta));
     for (const o of d.orig) stepAt(o.index).timecode = {value: o.t + d.delta};
   }
   renderLane(parseFloat($('content').style.width));
@@ -318,16 +352,46 @@ window.addEventListener('pointermove', (ev) => {
 window.addEventListener('pointerup', () => {
   const d = S.drag; if (!d) return;
   S.drag = null;
+  if (!d.moved) { // a plain click on a selected cue selects just that one
+    if (d.wasSelected) S.sel = new Set([d.s.index]);
+    for (const o of d.orig) Object.assign(stepAt(o.index), d.kind === 'fade' ? {fade: o.fade} : {timecode: {value: o.t}});
+    render(); return;
+  }
   if (d.kind === 'fade') {
-    if (d.s.fade !== d.fade0) {
-      const s = d.s, to = s.fade; s.fade = d.fade0;
-      setTimes(`fade of cue ${s.cue}`, s, {fade: to});
-    } else render();
+    const items = d.orig.map((o) => { const st = stepAt(o.index), to = st.fade; st.fade = o.fade; return {s: st, change: {fade: to}}; })
+      .filter((it) => it.change.fade !== it.s.fade);
+    if (items.length) setTimes(`fade of ${cueNames(items.map((it) => it.s))}`, items); else render();
   } else if (d.delta) {
-    setTimecodes(d.ripple ? `ripple from cue ${d.s.cue}` : `move cue ${d.s.cue}`,
+    const moved = d.orig.map((o) => stepAt(o.index));
+    setTimecodes(d.ripple ? `ripple from cue ${moved[0].cue}` : `move ${cueNames(moved)}`,
       d.orig.map((o) => ({index: o.index, from: o.t, to: o.t + d.delta})));
   } else render();
 });
+// Drag on an empty part of the row: select the cues the box touches (⌘ adds to the selection).
+function marquee(ev, add) {
+  const lane = $('lane'), rect = lane.getBoundingClientRect(), box = MARQUEE;
+  const x0 = ev.clientX - rect.left, base = add ? new Set(S.sel) : new Set();
+  let moved = false;
+  const move = (e) => {
+    const x1 = e.clientX - rect.left;
+    if (Math.abs(x1 - x0) > 2) moved = true;
+    const l = Math.min(x0, x1), r = Math.max(x0, x1);
+    Object.assign(box.style, {display: 'block', left: l + 'px', width: r - l + 'px'});
+    S.sel = new Set(base);
+    for (const c of lane.querySelectorAll('.clip')) {
+      const cl = c.offsetLeft, cr = cl + c.offsetWidth;
+      if (cr >= l && cl <= r) S.sel.add(+c.dataset.index);
+    }
+    renderLane(parseFloat($('content').style.width));
+  };
+  const up = () => {
+    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+    box.style.display = 'none';
+    if (!moved && !add) S.sel = new Set();
+    render();
+  };
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+}
 
 // Ruler: click/drag to scrub the playhead; drag the loop range or its edges.
 $('ruler').addEventListener('pointerdown', (ev) => {
@@ -424,30 +488,40 @@ async function start(paused) {
 
 // ---------- inspector ----------
 function inspectorCommit(field) {
-  const s = stepAt(S.sel); if (!s) return;
-  if (field === 'time') {
+  const sel = selected(); if (!sel.length) return;
+  if (field === 'time') { // moves the selection so its first cue starts there
     const t = parseTime($('i-time').value);
     if (t == null || t < 0) { toast('Time as 1:02.50, 62.5 or 00:01:02.50'); renderInspector(); return; }
-    if (t !== tcOf(s)) setTimecodes(`move cue ${s.cue}`, [{index: s.index, from: tcOf(s), to: t}]);
+    const delta = t - tcOf(sel[0]);
+    if (delta) setTimecodes(`move ${cueNames(sel)}`, sel.map((x) => ({index: x.index, from: tcOf(x), to: tcOf(x) + delta})));
   } else {
-    const v = +$('i-' + field).value;
+    const raw = $('i-' + field).value;
+    if (raw === '') { renderInspector(); return; } // "mixed" left alone
+    const v = +raw;
     if (!(v >= 0 && v <= 1900)) { toast('0 to 1900 seconds'); renderInspector(); return; }
-    if (v !== s[field]) setTimes(`${field} of cue ${s.cue}`, s, {[field]: v});
+    const items = sel.filter((x) => x[field] !== v).map((x) => ({s: x, change: {[field]: v}}));
+    if (items.length) setTimes(`${field} of ${cueNames(sel)}`, items);
   }
 }
 for (const f of ['time', 'delay', 'fade']) {
   const el = $('i-' + f);
   el.addEventListener('change', () => inspectorCommit(f));
-  el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } e.stopPropagation(); });
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); el.blur(); } e.stopPropagation(); });
 }
 $('i-remove').onclick = () => removeSelected();
 function removeSelected() {
-  const s = stepAt(S.sel); if (!s || s.halt !== 'timecode') return;
-  setTimecodes(`remove cue ${s.cue}`, [{index: s.index, from: tcOf(s), to: null}]);
-  S.sel = null;
+  const sel = selected(); if (!sel.length) return;
+  setTimecodes(`remove ${cueNames(sel)}`, sel.map((x) => ({index: x.index, from: tcOf(x), to: null})));
+  S.sel = new Set();
 }
 
 // ---------- transport, zoom, keys ----------
+// Working on the timeline takes the focus out of an inspector field, so the shortcuts apply again
+// (a field commits on blur).
+$('timeline').addEventListener('pointerdown', () => {
+  const a = document.activeElement;
+  if (a && (a.tagName === 'INPUT' || a.tagName === 'SELECT')) a.blur();
+}, true);
 $('tPlay').onclick = () => {
   if (!S.tc) return safe(() => start(false));
   safe(() => call(S.tc.stopped ? 'playback.timecode.play' : 'playback.timecode.pause', {playback: S.pb}));
@@ -488,6 +562,8 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === ' ') { e.preventDefault(); $('tPlay').onclick(); }
   else if (e.key === 'Home') $('tStart').onclick();
   else if (e.key === 'Backspace' || e.key === 'Delete') removeSelected();
+  else if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); S.sel = new Set(tcSteps().map((x) => x.index)); render(); }
+  else if (e.key === 'Escape') { S.sel = new Set(); render(); }
   else if (e.key === '+' || e.key === '=') zoom(1.5);
   else if (e.key === '-') zoom(1 / 1.5);
   else if (e.key === 'f') $('zoomFit').onclick();
@@ -499,7 +575,7 @@ for (let i = 1; i <= 10; i++) pbSel.add(new Option('PB' + i, i));
 pbSel.value = S.pb;
 pbSel.onchange = () => {
   S.pb = +pbSel.value; localStorage.setItem('timeline.pb', S.pb);
-  S.sel = null; S.undo = []; S.redo = []; S.signature = '';
+  S.sel = new Set(); S.undo = []; S.redo = []; S.signature = '';
   load().then(() => $('zoomFit').onclick());
 };
 window.addEventListener('resize', () => render());

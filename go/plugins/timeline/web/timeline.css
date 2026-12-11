@@ -47,6 +47,8 @@ main { display: flex; height: calc(100% - 47px); }
 
 #lane { position: relative; height: var(--lane-h); border-bottom: 1px solid var(--line);
   background: repeating-linear-gradient(90deg, transparent 0 calc(var(--grid, 100px) - 1px), #202225 0 var(--grid, 100px)); }
+#marquee { position: absolute; top: 2px; bottom: 2px; display: none; z-index: 4; pointer-events: none;
+  background: rgba(224, 168, 58, .12); border: 1px solid var(--clip-sel); }
 .clip { position: absolute; top: 5px; height: calc(var(--lane-h) - 10px); background: var(--clip); border-radius: 4px;
   border: 1px solid rgba(255,255,255,.12); overflow: hidden; cursor: grab; }
 .clip:hover { background: var(--clip-hi); }
