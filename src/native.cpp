@@ -1302,7 +1302,8 @@ PbResult setStepTimecodes(int pb1, const QList<StepTimecode> &steps)
 PbResult setStepTimes(int pb1, const QList<StepTimes> &steps)
 {
     int pb;
-    if (auto r = pbCheck(pb1, {&g_cueRecalcTimes, &g_refreshSoon, &g_stacksApply}, "setStepTimes", &pb); r != PbResult::Ok)
+    if (auto r = pbCheck(pb1, {&g_cueRecalcTimes, &g_refreshSoon, &g_stacksApply, &g_stackRecalcTimes, &g_stackChanged,
+                               &g_stackWindowsDirty}, "setStepTimes", &pb); r != PbResult::Ok)
         return r;
     if (consoleLocked()) return PbResult::Locked;
     const uint64_t stack = stackOf(pb);
@@ -1327,7 +1328,12 @@ PbResult setStepTimes(int pb1, const QList<StepTimes> &steps)
         fn<void (*)(uint64_t)>(g_cueRecalcTimes)(cues[i]);
         *reinterpret_cast<uint32_t *>(cues[i] + 0x8c) |= 0x101;
     }
+    // The step times (+0x58) and every stack window (Cue Stack, Timeline Editor) depend on the cue times: without
+    // this MagicQ kept drawing the old fades until something else redrew them (e.g. starting the timecode).
+    fn<void (*)(uint64_t)>(g_stackRecalcTimes)(stack);
+    fn<int (*)(uint64_t)>(g_stackChanged)(stack);
     fn<void (*)()>(g_stacksApply)();
+    fn<void (*)()>(g_stackWindowsDirty)();
     fn<void (*)()>(g_refreshSoon)();
     log(QStringLiteral("playback %1: times of %2 step(s) set").arg(pb1).arg(steps.size()));
     return PbResult::Ok;
