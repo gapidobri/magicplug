@@ -178,6 +178,30 @@ PbResult setStepTimecodes(int playback, const QList<StepTimecode> &steps);
 // Timeline window's encoders C / D set them (playbacks 1..10). The cue is shared by every stack that uses its Q.
 struct StepTimes { int index; double delay = -1, fade = -1; };
 PbResult setStepTimes(int playback, const QList<StepTimes> &steps);
+// A cue stack's TC Tracks (Timeline Editor rows "Track 1..10"): keyboard macros recorded against the stack's
+// timecode. Read-only. Step times have the track offset applied, as MagicQ plays them.
+struct TcTrackStep {
+    int step;              // 1-based position in the macro: the Timeline Editor's "S<n>"
+    int time;              // hundredths (timecode encoding)
+    int type;              // MagicQ's macro step type: 1 key, 2 fader, 9/10 button, 0x101 playback, 0x102 cue stack, ...
+    int action;            // byte +6 (playback/stack action), 0 otherwise
+    QString label;         // as the Timeline Editor labels the item: "Pressed", "Go 2.00", "Release", "47", ...
+    int playback = 0;      // 1..202 for playback actions (0x101), else 0
+    int page = 0;          // exec/playback page of a playback action (the "P1" of "(P1 PB4)")
+    int level = -1;        // 0..255 for Flash / Level, else -1
+    double duration = 0;   // seconds the Timeline Editor draws the item for (Flash, Release, Level: field +0xc, 0.03 s units)
+    int stack = 0;         // cue stack number for cue stack actions (0x102), else 0
+    uint32_t a, b, c;      // raw fields +6 (u16), +8, +0xc
+};
+struct TcTrack {
+    int track;             // 1..10
+    int macro;             // key macro id
+    QString name;          // the macro's name, "CS1 Tr1"
+    int offset;            // hundredths, already added to the step times
+    bool muted;            // macro option 0x20: steps are not executed
+    QList<TcTrackStep> steps;
+};
+PbResult stackTcTracks(int playback, QList<TcTrack> *out); // 1..202
 
 // Move on-screen fader 1..10 like a physical (non-motorised) fader, e.g. from a MIDI controller.
 // The level follows straight away: MagicQ's pick-up compares with the on-screen fader's position,

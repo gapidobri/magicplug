@@ -784,6 +784,37 @@ func (c *Client) SetStepTimes(pb int, steps []StepTimes) ([]Step, error) {
 	return r.Steps, err
 }
 
+// TrackStep is one recorded action of a TC Track; see docs/PROTOCOL.md (stack.tracks) for the fields.
+type TrackStep struct {
+	Step     int       `json:"step"`  // 1-based, the Timeline Editor's "S<n>"
+	Time     int       `json:"time"`  // hundredths, track offset applied
+	Type     int       `json:"type"`  // 0x101 playback action, 0x102 cue stack action, 1 key, 2 fader, 9/10 button, ...
+	Label    string    `json:"label"` // as the Timeline Editor shows it: "Level", "Flash", "Go 2.00", ...
+	Action   int       `json:"action"`
+	Playback int       `json:"playback"`
+	Page     int       `json:"page"`
+	Level    *int      `json:"level"`    // 0..100 % for Flash / Level
+	Duration float64   `json:"duration"` // seconds, Flash / Release / Level
+	Raw      [3]uint32 `json:"raw"`
+}
+
+// Track is a cue stack's TC Track (a key macro recorded against its timecode).
+type Track struct {
+	Track  int         `json:"track"` // 1..10
+	Macro  int         `json:"macro"`
+	Name   string      `json:"name"`
+	Offset int         `json:"offset"` // hundredths, already in the step times
+	Muted  bool        `json:"muted"`
+	Steps  []TrackStep `json:"steps"`
+}
+
+// Tracks returns the TC Tracks of playback pb's cue stack (read-only).
+func (c *Client) Tracks(pb int) ([]Track, error) {
+	var r struct{ Tracks []Track }
+	err := c.Call("stack.tracks", map[string]any{"playback": pb}, &r)
+	return r.Tracks, err
+}
+
 // OnTimecode calls fn whenever the main timecode changes (simulator, decoded or generated), once per frame.
 func (c *Client) OnTimecode(fn func(Timecode)) error {
 	return c.On("timecode", func(raw json.RawMessage) {

@@ -7,6 +7,7 @@ const MARQUEE = $('marquee'); // kept across lane redraws
 const S = {
   pb: +(localStorage.getItem('timeline.pb') || 1),
   steps: [],          // from stack.steps
+  tracks: [],         // from stack.tracks (read-only TC Track rows)
   opts: null,         // from stack.timecode.get
   tc: null,           // {value, stopped} of the selected playback, null when it isn't active
   cursor: 0,          // playhead while the playback is off: where Play/Go will start from
@@ -71,11 +72,13 @@ const sharedQ = new Map(); // Q → number of steps in this stack using it (cues
 
 async function load() {
   const pb = S.pb;
-  const [st, opts, tcs] = await Promise.all([
+  const [st, opts, tcs, tr] = await Promise.all([
     call('stack.steps', {playback: pb}).catch(() => ({steps: []})),
     call('stack.timecode.get', {playback: pb}).catch(() => null),
     call('timecode.get').catch(() => ({playbacks: []})),
+    call('stack.tracks', {playback: pb}).catch(() => ({tracks: []})),
   ]);
+  S.tracks = tr.tracks || [];
   if (pb !== S.pb) return;
   S.steps = (st.steps || []).map((s) => ({delay: 0, fade: 0, ...s}));
   S.opts = opts;
@@ -138,6 +141,7 @@ function setLoop(label, change) { // change: {loop?, loopIn?, loopOut?}
 function totalLength() {
   let end = 0;
   for (const s of tcSteps()) end = Math.max(end, tcOf(s) + (s.delay + s.fade) * 100);
+  for (const t of S.tracks) for (const s of t.steps) end = Math.max(end, s.time + (s.duration || 0) * 100);
   if (S.opts && S.opts.loopOut) end = Math.max(end, S.opts.loopOut.value);
   end = Math.max(end, headTime());
   return end;
@@ -148,6 +152,7 @@ function render() {
   $('content').style.width = width + 'px';
   renderRuler(width);
   renderLane(width);
+  renderTracks();
   renderLoop();
   renderPlayhead();
   renderInspector();
@@ -166,7 +171,7 @@ function renderRuler(width) {
   const r = $('ruler'), loop = $('loop');
   r.replaceChildren(loop);
   const major = tickStep(), minor = major / 5;
-  $('lane').style.setProperty('--grid', major * S.pxPerSec + 'px');
+  $('content').style.setProperty('--grid', major * S.pxPerSec + 'px');
   const frag = document.createDocumentFragment();
   for (let i = 0; i * minor * S.pxPerSec < width; i++) {
     const x = i * minor * S.pxPerSec, isMajor = i % 5 === 0;
@@ -211,6 +216,57 @@ function renderLane(width) {
     el.title = `Cue ${s.cue} ${s.text || ''}\nTime ${fmt(start)}\nDelay ${s.delay}s, fade ${s.fade}s\nQ${s.q}`;
     lane.append(el);
   });
+}
+// MagicQ's Timeline Editor shows a TC Track as one row per thing it drives ("Track 1 · CS5 (P1 PB4)").
+function trackRows() {
+  const rows = [];
+  for (const t of S.tracks) {
+    const byTarget = new Map();
+    for (const s of t.steps) {
+      const key = s.playback ? `P${s.page} PB${s.playback}` : s.stack ? `CS${s.stack}` : `type 0x${s.type.toString(16)}`;
+      if (!byTarget.has(key)) byTarget.set(key, []);
+      byTarget.get(key).push(s);
+    }
+    for (const [target, steps] of byTarget) rows.push({track: t, target, steps, pb: steps[0].playback || 999});
+  }
+  return rows.sort((a, b) => a.track.track - b.track.track || a.pb - b.pb); // as MagicQ orders them
+}
+function renderTracks() {
+  const heads = $('track-heads'), box = $('tracks');
+  heads.replaceChildren(); box.replaceChildren();
+  for (const r of trackRows()) {
+    const h = document.createElement('div');
+    h.className = 'head trow-head' + (r.track.muted ? ' muted' : '');
+    h.innerHTML = '<b></b><span></span>';
+    h.firstChild.textContent = `Track ${r.track.track}`;
+    h.lastChild.textContent = r.target;
+    h.title = `${r.track.name} (macro ${r.track.macro})${r.track.offset ? ', offset ' + fmt(r.track.offset) : ''}`
+      + (r.track.muted ? ', muted' : '') + '\nRead-only: edit TC Tracks in MagicQ for now';
+    heads.append(h);
+    const row = document.createElement('div');
+    row.className = 'trow' + (r.track.muted ? ' muted' : '');
+    r.steps.forEach((s, i) => {
+      const x = t2x(s.time), w = Math.max(3, t2x((s.duration || 0) * 100));
+      const room = i + 1 < r.steps.length ? t2x(r.steps[i + 1].time) - x - 4 : Infinity; // up to the next item
+      const it = document.createElement('div');
+      it.className = 'titem' + (s.action === 1 ? ' flash' : '');
+      it.style.left = x + 'px'; it.style.width = w + 'px';
+      if (s.level != null) {
+        const l = document.createElement('div');
+        l.className = 'lvl'; l.style.height = s.level + '%';
+        it.append(l);
+      }
+      it.title = `S${s.step} ${s.label}  ${r.target}\n${fmt(s.time)}` + (s.duration ? `  ·  ${s.duration}s` : '')
+        + (s.level != null ? `  ·  level ${s.level}%` : '');
+      const lab = document.createElement('div');
+      lab.className = 'tlabel'; lab.style.left = x + 2 + 'px';
+      lab.textContent = `S${s.step} ${s.label}`;
+      if (room !== Infinity) lab.style.maxWidth = Math.max(0, room) + 'px';
+      if (room < 16) lab.style.display = 'none'; // too tight: the tooltip still has it
+      row.append(it, lab);
+    });
+    box.append(row);
+  }
 }
 function renderLoop() {
   const l = $('loop'), o = S.opts;
@@ -579,6 +635,7 @@ pbSel.onchange = () => {
   load().then(() => $('zoomFit').onclick());
 };
 window.addEventListener('resize', () => render());
+window.addEventListener('focus', () => load()); // e.g. after recording a TC Track in MagicQ
 
 function connect() {
   const es = new EventSource('/api/events');

@@ -493,7 +493,7 @@ void dispatch(Client *c, const QByteArray &line)
                                                    QStringLiteral("selection.add"), QStringLiteral("selection.remove"),
                                                    QStringLiteral("selection.clear"), QStringLiteral("selection.group"),
                                                    QStringLiteral("patch.heads"), QStringLiteral("attributes.list"), QStringLiteral("selection.get"), QStringLiteral("programmer.get"), QStringLiteral("playback.get"), QStringLiteral("timecode.get"), QStringLiteral("playback.go"), QStringLiteral("playback.release"),
-                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("playback.timecode.play"), QStringLiteral("playback.timecode.pause"), QStringLiteral("playback.timecode.set"), QStringLiteral("timecode.simulator"), QStringLiteral("timecode.play"), QStringLiteral("timecode.pause"), QStringLiteral("timecode.set"), QStringLiteral("timecode.generate"), QStringLiteral("stack.timecode.get"), QStringLiteral("stack.timecode.set"), QStringLiteral("stack.steps"), QStringLiteral("stack.steps.timecode"), QStringLiteral("stack.steps.times"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("cue.record"), QStringLiteral("cue.update"), QStringLiteral("cue.set"), QStringLiteral("cue.get"), QStringLiteral("cue.create"), QStringLiteral("stack.add"), QStringLiteral("stack.remove"), QStringLiteral("cue.delete"), QStringLiteral("exec.get"), QStringLiteral("exec.press"), QStringLiteral("exec.activate"), QStringLiteral("exec.release"), QStringLiteral("plugins.list"),
+                                                   QStringLiteral("playback.level"), QStringLiteral("playback.jump"), QStringLiteral("playback.timecode.play"), QStringLiteral("playback.timecode.pause"), QStringLiteral("playback.timecode.set"), QStringLiteral("timecode.simulator"), QStringLiteral("timecode.play"), QStringLiteral("timecode.pause"), QStringLiteral("timecode.set"), QStringLiteral("timecode.generate"), QStringLiteral("stack.timecode.get"), QStringLiteral("stack.timecode.set"), QStringLiteral("stack.steps"), QStringLiteral("stack.steps.timecode"), QStringLiteral("stack.steps.times"), QStringLiteral("stack.tracks"), QStringLiteral("fader.move"), QStringLiteral("ui.screenshot"), QStringLiteral("app.quit"), QStringLiteral("cue.record"), QStringLiteral("cue.update"), QStringLiteral("cue.set"), QStringLiteral("cue.get"), QStringLiteral("cue.create"), QStringLiteral("stack.add"), QStringLiteral("stack.remove"), QStringLiteral("cue.delete"), QStringLiteral("exec.get"), QStringLiteral("exec.press"), QStringLiteral("exec.activate"), QStringLiteral("exec.release"), QStringLiteral("plugins.list"),
                                                    QStringLiteral("plugins.start"), QStringLiteral("plugins.stop"), QStringLiteral("plugins.restart"), QStringLiteral("plugins.reload"),
                                                    QStringLiteral("plugins.enable"), QStringLiteral("plugins.disable"), QStringLiteral("plugins.stopAll"), QStringLiteral("plugins.refresh"),
                                                    QStringLiteral("settings.get"), QStringLiteral("settings.set"),
@@ -962,6 +962,33 @@ void dispatch(Client *c, const QByteArray &line)
             steps << o;
         }
         return reply(c, id, QJsonObject{{QStringLiteral("playback"), pb}, {QStringLiteral("steps"), steps}});
+    }
+    if (method == QLatin1String("stack.tracks")) {
+        const int pb = p.value(QStringLiteral("playback")).toInt(0);
+        QList<native::TcTrack> list;
+        const native::PbResult r = native::stackTcTracks(pb, &list);
+        if (r != native::PbResult::Ok)
+            return fail(c, id, r == native::PbResult::Unavailable ? Unavailable : InvalidParams,
+                        r == native::PbResult::NotAllowed ? QStringLiteral("playback: 1..%1").arg(native::kPlaybacks) : pbError(r));
+        QJsonArray tracks;
+        for (const native::TcTrack &t : list) {
+            QJsonArray steps;
+            for (const native::TcTrackStep &s : t.steps) {
+                QJsonObject o{{QStringLiteral("step"), s.step}, {QStringLiteral("time"), s.time}, {QStringLiteral("type"), s.type},
+                              {QStringLiteral("label"), s.label},
+                              {QStringLiteral("raw"), QJsonArray{double(s.a), double(s.b), double(s.c)}}};
+                if (s.type == 0x101 || s.type == 0x102) o.insert(QStringLiteral("action"), s.action);
+                if (s.playback) o.insert(QStringLiteral("playback"), s.playback);
+                if (s.page) o.insert(QStringLiteral("page"), s.page);
+                if (s.level >= 0) o.insert(QStringLiteral("level"), qRound(s.level * 100.0 / 255.0));
+                if (s.duration > 0) o.insert(QStringLiteral("duration"), s.duration);
+                if (s.stack) o.insert(QStringLiteral("stack"), s.stack);
+                steps << o;
+            }
+            tracks << QJsonObject{{QStringLiteral("track"), t.track}, {QStringLiteral("macro"), t.macro}, {QStringLiteral("name"), t.name},
+                                  {QStringLiteral("offset"), t.offset}, {QStringLiteral("muted"), t.muted}, {QStringLiteral("steps"), steps}};
+        }
+        return reply(c, id, QJsonObject{{QStringLiteral("playback"), pb}, {QStringLiteral("tracks"), tracks}});
     }
     if (method == QLatin1String("stack.timecode.get") || method == QLatin1String("stack.timecode.set")) {
         const int pb = p.value(QStringLiteral("playback")).toInt(0);

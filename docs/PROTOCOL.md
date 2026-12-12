@@ -193,6 +193,21 @@ fade (seconds, 0..1900) of the steps' cues, one value for every attribute group,
 and D. MagicQ keeps times in 0.03 s steps, so values are rounded the way MagicQ rounds them (12.34 → 12.35). The cue
 is the cue store's Q: every stack using that Q sees the change. Returns the steps.
 
+### Cue stack TC Tracks: `stack.tracks`
+`stack.tracks {playback}` (1..202) → `{playback, tracks: [{track, macro, name, offset, muted, steps: [...]}]}`, read-only.
+A TC Track (Timeline Editor, "Record new TC Track") is a key macro recorded against the stack's timecode; a stack has
+up to 10 (`track` 1..10). `name` is the macro's ("CS1 TRK1"), `offset` (hundredths) is already added to the step
+times, `muted` means its steps are not executed. Each step: `{step, time, type, label, raw, action?, playback?, page?,
+level?, duration?}`:
+- `step` is the 1-based position, the Timeline Editor's "S<n>"; `time` in hundredths (timecode encoding)
+- `type` is MagicQ's macro step type: `0x101` (257) playback action, `0x102` cue stack action, `1` key, `2` fader,
+  `9`/`10` button, others; `label` is the Timeline Editor's item text ("Level", "Flash", "Go 2.00", "Release",
+  "Activate", "Pressed", ...)
+- playback actions: `playback` 1..202 and `page` (the Editor shows one row per target, "(P1 PB4)"), `action`
+  1 Flash, 2 Go, 3 Stop, 4 Release, 5 Level; `level` 0..100 % for Flash/Level; `duration` in seconds for
+  Flash/Release/Level (how long the Editor draws the item)
+- `raw` is the step's fields `[u16 +6, u32 +8, u32 +0xc]` for types not decoded here
+
 ### Event `playback.released`
 `{"event":"playback.released","data":{"playback":1}}`
 

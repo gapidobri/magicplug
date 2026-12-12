@@ -1340,6 +1340,121 @@ PbResult setStepTimes(int pb1, const QList<StepTimes> &steps)
 }
 
 namespace {
+constexpr uint64_t kMacros = 0x101bd93e8;        // macro *[] by id (TC Tracks are key macros)
+constexpr uint64_t kTcAddFlags = 0x101c33124, kTcFrameType = 0x101c33112, kTcFpsTable = 0x100add948;
+
+// MagicQ's timecode "+" (FUN_1002b3e90 with '+'): frames wrap at 100 for internal 100 fps timecode, else at the
+// setup frame rate; the result is clamped at 0.
+int tcAdd(int t, int off, bool internal100)
+{
+    if (off == 0) return t;
+    if (off < 0) { // FUN_1002b3e90 turns a negative offset into '-'
+        const uint32_t o = uint32_t(-off);
+        if (int(o) >= t) return 0;
+        uint32_t fps = 25;
+        uint8_t addFlags = 0;
+        uint16_t ft = 0;
+        rd(kTcAddFlags + uint64_t(g_slide), &addFlags);
+        rd(kTcFrameType + uint64_t(g_slide), &ft);
+        if (internal100 && !(addFlags & 1)) fps = 100;
+        else if (uint16_t(ft - 1) < 3) rd(kTcFpsTable + uint64_t(g_slide) + uint64_t(ft - 1) * 4, &fps);
+        const uint32_t fr = uint32_t(t) % 100, of = o % 100;
+        if (fr < of) {
+            const int v = int(fr - of) + ((t + int(of - o) - 100) / 100) * 100 + int(fps);
+            return v < 0 ? 0 : v;
+        }
+        const int v = t - int(o);
+        return v < 0 ? 0 : v;
+    }
+    uint32_t fps = 25;
+    uint8_t addFlags = 0;
+    uint16_t ft = 0;
+    rd(kTcAddFlags + uint64_t(g_slide), &addFlags);
+    rd(kTcFrameType + uint64_t(g_slide), &ft);
+    if (internal100 && !(addFlags & 1)) fps = 100;
+    else if (uint16_t(ft - 1) < 3) rd(kTcFpsTable + uint64_t(g_slide) + uint64_t(ft - 1) * 4, &fps);
+    const int frames = off % 100 + t % 100;
+    if (frames >= int(fps)) {
+        const int base = (off - off % 100) + t;
+        const int v = (frames + base - int(fps)) + ((base / 100) * 100 - base) + 100;
+        return v < 0 ? 0 : v;
+    }
+    return off + t < 0 ? 0 : off + t;
+}
+
+// The Timeline Editor's item label (FUN_1008a2224).
+QString trackStepLabel(uint16_t type, uint8_t action, uint32_t b, uint32_t c)
+{
+    auto pressed = [](uint32_t v) { return v ? QStringLiteral("Pressed") : QStringLiteral("Released"); };
+    switch (type) {
+    case 1: case 7: return pressed(b);
+    case 9: case 10: return pressed(c);
+    case 0x100: return pressed(b & 0x800000);
+    case 2: return QString::number(b);
+    case 3: case 6: return QString::number(int32_t(c));
+    case 0x101: case 0x102:
+        if (type == 0x102 && action == 6) return QStringLiteral("Activate");
+        if (type == 0x102 && action == 7) return QStringLiteral("Toggle");
+        if (type == 0x102 && action >= 6) break;
+        switch (action) {
+        case 1: return QStringLiteral("Flash");
+        case 2: return QStringLiteral("Go %1").arg(double(c & 0xff) / 100.0 + double(c >> 8), 0, 'f', 2);
+        case 3: return QStringLiteral("Stop");
+        case 4: return QStringLiteral("Release");
+        case 5: return QStringLiteral("Level");
+        }
+        break;
+    }
+    return QStringLiteral("None");
+}
+} // namespace
+
+PbResult stackTcTracks(int pb1, QList<TcTrack> *out)
+{
+    out->clear();
+    if (pb1 < 1 || pb1 > kPlaybacks) return PbResult::NotAllowed;
+    if (!init()) return PbResult::Unavailable;
+    const uint64_t stack = stackOf(pb1 - 1);
+    if (!stack) return PbResult::NoStack;
+    for (int i = 0; i < 10; ++i) {
+        uint16_t id = 0;
+        uint64_t m = 0;
+        if (!rd(stack + 0x1a + uint64_t(i) * 2, &id) || !id) continue;
+        if (!rd(kMacros + uint64_t(g_slide) + uint64_t(id) * 8, &m) || !m) continue;
+        uint16_t count = 0;
+        uint64_t steps = 0;
+        uint32_t opts = 0, flags = 0;
+        int32_t offset = 0;
+        char name[33] = {};
+        if (!rd(m, &count) || !rd(m + 0x08, &steps) || !rd(m + 0x10, &opts) || !rd(m + 0x20, &flags)
+            || !rd(m + 0x38, &offset) || !safeRead(m + 0x48, name, 32))
+            return PbResult::Unavailable;
+        TcTrack t{i + 1, id, QString::fromLatin1(name, int(qstrnlen(name, 32))), offset, (opts & 0x20) != 0, {}};
+        const bool internal100 = !(opts & 2); // FUN_1006d821c passes (options & 2) == 0
+        for (int k = 0; k < count && steps; ++k) {
+            uint8_t e[0x18];
+            if (!safeRead(steps + uint64_t(k) * 0x18, e, sizeof e)) return PbResult::Unavailable;
+            uint32_t time, b, c;
+            uint16_t type, a;
+            memcpy(&time, e, 4); memcpy(&type, e + 4, 2); memcpy(&a, e + 6, 2); memcpy(&b, e + 8, 4); memcpy(&c, e + 0xc, 4);
+            TcTrackStep s{k + 1, tcAdd(int(time), offset, internal100), type, 0, {}, 0, 0, 0, -1, 0, a, b, c};
+            if (type == 0x101 || type == 0x102) s.action = a & 0xff;
+            if (type == 0x101) { // b: page << 16 | playback index; a: level << 8 | action; c: time (0.03 s) or cue id
+                s.page = int(b >> 16);
+                if (s.action == 1 || s.action == 5) s.level = a >> 8;
+                if (s.action == 1 || s.action == 4 || s.action == 5) s.duration = qRound(c / 0.333333) / 100.0; // exact 0.03 s units
+            }
+            s.label = trackStepLabel(type, uint8_t(a & 0xff), b, c);
+            if (type == 0x101 && (b & 0xffff) < uint32_t(kPlaybacks)) s.playback = int(b & 0xffff) + 1;
+            if (type == 0x102) s.stack = int(b);
+            t.steps << s;
+        }
+        *out << t;
+    }
+    return PbResult::Ok;
+}
+
+namespace {
 // Shared checks for internal timecode control: controllable, active, has a stack on internal timecode.
 PbResult timecodeCheck(int pb1, const Binding &b, const char *what, int *pb)
 {
@@ -1652,6 +1767,7 @@ PbResult setStackTimecodeOptions(int, const StackTimecodeChange &) { return PbRe
 PbResult stackSteps(int, QList<StepInfo> *o) { o->clear(); return PbResult::Unavailable; }
 PbResult setStepTimecodes(int, const QList<StepTimecode> &) { return PbResult::Unavailable; }
 PbResult setStepTimes(int, const QList<StepTimes> &) { return PbResult::Unavailable; }
+PbResult stackTcTracks(int, QList<TcTrack> *o) { o->clear(); return PbResult::Unavailable; }
 CueInfo cueInfo(int, int) { return {}; }
 QByteArray debugRead(uint64_t, bool, qint64, int, QString *err) { *err = QStringLiteral("unsupported"); return {}; }
 QList<HeadInfo> heads() { return {}; }

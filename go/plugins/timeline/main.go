@@ -32,7 +32,7 @@ type config struct {
 
 // Methods the browser may call. Everything else is refused, so the page can't do more than a timeline needs.
 var allowed = map[string]bool{
-	"playback.get": true, "timecode.get": true, "stack.steps": true, "stack.timecode.get": true,
+	"playback.get": true, "timecode.get": true, "stack.steps": true, "stack.timecode.get": true, "stack.tracks": true,
 	"stack.steps.timecode": true, "stack.steps.times": true, "stack.timecode.set": true,
 	"playback.go": true, "playback.release": true,
 	"playback.timecode.play": true, "playback.timecode.pause": true, "playback.timecode.set": true,

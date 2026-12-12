@@ -65,6 +65,22 @@ main { display: flex; height: calc(100% - 47px); }
 .clip .tail { position: absolute; top: 0; bottom: 0; right: 0; width: 24px;
   background: linear-gradient(90deg, transparent, var(--bg)); }
 
+/* TC Track rows (read-only): one per target, like MagicQ's Timeline Editor */
+.trow-head { height: var(--track-h); display: flex; flex-direction: column; justify-content: center; gap: 1px;
+  padding: 0 10px; border-bottom: 1px solid var(--line); color: var(--dim); font-size: 12px; }
+.trow-head b { color: var(--text); font-size: 13px; }
+.trow-head.muted { opacity: .45; }
+.trow { position: relative; height: var(--track-h); border-bottom: 1px solid var(--line);
+  background: repeating-linear-gradient(90deg, transparent 0 calc(var(--grid, 100px) - 1px), #202225 0 var(--grid, 100px)); }
+.trow.muted { opacity: .45; }
+.titem { position: absolute; top: 15px; bottom: 4px; min-width: 3px; background: #3a3d44; border-radius: 3px;
+  border: 1px solid rgba(255,255,255,.12); overflow: hidden; }
+.titem .lvl { position: absolute; left: 0; right: 0; bottom: 0; background: #d9822b; }
+.titem.flash .lvl { background: #e0a83a; }
+.tlabel { position: absolute; top: 1px; font-size: 11px; font-weight: 600; white-space: nowrap; color: #f0c27a;
+  pointer-events: none; overflow: hidden; text-overflow: ellipsis; }
+:root { --track-h: 40px; }
+
 #playhead { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--head); pointer-events: none;
   z-index: 5; display: none; }
 #playhead .cap { position: absolute; top: 0; left: -6px; border: 6px solid transparent; border-top: 8px solid var(--head); }
@@ -77,6 +93,7 @@ aside { width: 280px; flex: none; overflow-y: auto; background: var(--panel); }
 aside section { padding: 12px; border-bottom: 1px solid var(--line); }
 aside h2 { margin: 0 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: var(--dim); }
 #insp { display: grid; gap: 8px; }
+#insp[hidden] { display: none; }
 #insp label { display: grid; grid-template-columns: 52px 1fr auto; align-items: center; gap: 6px; }
 #insp input { width: 100%; user-select: text; font-family: ui-monospace, Menlo, monospace; }
 #insp .title { font-weight: 600; }

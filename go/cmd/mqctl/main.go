@@ -20,6 +20,7 @@
 //	mqctl steps 1              playback 1's steps (halt, timecode)
 //	mqctl steptc 1 0=0:05 2=0:12.5 3=none   set steps (0-based) to Tc at those times (none: off Tc), in one edit
 //	mqctl steptimes 1 0 delay=0.5 fade=2   set step 0's cue delay/fade (seconds)
+//	mqctl tracks 1                       list the cue stack's TC Tracks and their steps
 //	mqctl stacktc 1 [offset=1:00] [loop=on|off] [in=10] [out=20]   playback 1's stack timecode options
 //	mqctl tcwatch [pb...]  print every timecode change live (only those playbacks if given)
 //	mqctl cues             print every cue Go / release live
@@ -238,6 +239,35 @@ func main() {
 		}
 		if err = c.Call(method, p, &st); err == nil {
 			fmt.Printf("PB%d external=%v offset=%s loop=%v in=%s out=%s\n", st.Playback, st.External, st.Offset.Text, st.Loop, st.LoopIn.Text, st.LoopOut.Text)
+		}
+	case "tracks":
+		var r struct {
+			Tracks []struct {
+				Track, Macro, Offset int
+				Name                 string
+				Muted                bool
+				Steps                []struct {
+					Step, Time, Type, Action, Playback, Page, Stack int
+					Level                                           *int
+					Duration                                        float64
+					Label                                           string
+					Raw                                             []uint32
+				}
+			}
+		}
+		err = c.Call("stack.tracks", map[string]any{"playback": int(num(a, 1, 1))}, &r)
+		if err == nil && len(r.Tracks) == 0 {
+			fmt.Println("no TC Tracks")
+		}
+		for _, t := range r.Tracks {
+			fmt.Printf("Track %d  macro %d %q  offset %d  muted %v  %d steps\n", t.Track, t.Macro, t.Name, t.Offset, t.Muted, len(t.Steps))
+			for _, st := range t.Steps {
+				lv := ""
+				if st.Level != nil {
+					lv = fmt.Sprintf("level %d%%", *st.Level)
+				}
+				fmt.Printf("  S%-3d %8d  type 0x%x  P%d PB%d  %-9s %-10s %5.2fs  raw %v\n", st.Step, st.Time, st.Type, st.Page, st.Playback, st.Label, lv, st.Duration, st.Raw)
+			}
 		}
 	case "steps", "steptc", "steptimes":
 		pb := int(num(a, 1, 0))
